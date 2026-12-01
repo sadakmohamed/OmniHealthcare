@@ -1,7 +1,7 @@
 import React, { useEffect, useState } from 'react'
 import { createUser, getPatients, getUsers, updateUser } from '../api'
 
-const roles = ['receptionist', 'clinician', 'nurse', 'lab', 'pharmacist', 'billing', 'patient', 'admin']
+const roles = ['receptionist', 'clinician', 'nurse', 'lab', 'pharmacist', 'radiologist', 'billing', 'patient', 'admin']
 const emptyForm = { username: '', first_name: '', last_name: '', email: '', role: 'receptionist', patient: '', password: '' }
 
 function errorMessage(error) {

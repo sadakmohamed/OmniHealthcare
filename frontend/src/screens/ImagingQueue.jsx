@@ -11,7 +11,7 @@ export default function ImagingQueue({ me, onBack }) {
   const [selectedOrder, setSelectedOrder] = useState(null)
   const [resultForm, setResultForm] = useState({ findings: '', impression: '' })
   const [submitting, setSubmitting] = useState(false)
-  const [filterStatus, setFilterStatus] = useState('ordered')
+  const [filterStatus, setFilterStatus] = useState('awaiting_payment')
   const [updatingOrder, setUpdatingOrder] = useState(null)
 
   useEffect(() => {
@@ -104,7 +104,7 @@ export default function ImagingQueue({ me, onBack }) {
 
         <div className="imaging-queue-toolbar">
           <div className="filter-buttons">
-            {['ordered', 'in_progress', 'resulted'].map((status) => (
+            {['awaiting_payment', 'ordered', 'in_progress', 'resulted'].map((status) => (
               <button
                 key={status}
                 className={`btn btn-sm ${filterStatus === status ? 'btn-primary' : 'btn-secondary'}`}

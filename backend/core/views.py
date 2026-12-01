@@ -2107,8 +2107,11 @@ class ImagingOrderViewSet(TenantViewSet):
         if status:
             qs = qs.filter(status=status)
         if self.request.user.role == "radiologist":
-            qs = qs.filter(status=ImagingOrder.Status.ORDERED).filter(
-                Q(bill__isnull=True) | Q(bill__status="paid")
+            # Radiologist can see: awaiting_payment orders (which will become ordered after billing),
+            # ordered orders, and orders where bill is paid
+            qs = qs.filter(
+                Q(status__in=[ImagingOrder.Status.AWAITING_PAYMENT, ImagingOrder.Status.ORDERED]) |
+                Q(bill__status="paid")
             )
         return qs
 
