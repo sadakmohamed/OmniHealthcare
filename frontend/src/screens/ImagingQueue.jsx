@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react'
-import { Plus, Edit2, CheckCircle, AlertCircle, Loader, ArrowLeft, RefreshCw, Stethoscope, Clock, User, FileText, Send } from 'lucide-react'
-import { getImagingOrders, createImagingResult, updateImagingResult, updateImagingOrder } from '../api'
+import { ArrowLeft, RefreshCw, Search, Calendar, User, FileText, Send } from 'lucide-react'
+import { getImagingOrders, createImagingResult } from '../api'
 import './ImagingQueue.css'
 
 export default function ImagingQueue({ me, onBack }) {
@@ -12,7 +12,12 @@ export default function ImagingQueue({ me, onBack }) {
   const [resultForm, setResultForm] = useState({ findings: '', impression: '' })
   const [submitting, setSubmitting] = useState(false)
   const [filterStatus, setFilterStatus] = useState('ordered')
-  const [updatingOrder, setUpdatingOrder] = useState(null)
+  
+  // Search and filter states
+  const [searchPatient, setSearchPatient] = useState('')
+  const [filterClinician, setFilterClinician] = useState('')
+  const [filterDate, setFilterDate] = useState('')
+  const [allOrders, setAllOrders] = useState([])
 
   useEffect(() => {
     loadOrders()
@@ -25,7 +30,9 @@ export default function ImagingQueue({ me, onBack }) {
     setError('')
     try {
       const { data } = await getImagingOrders({ status: filterStatus })
-      setOrders(Array.isArray(data) ? data : data.results || [])
+      const orderList = Array.isArray(data) ? data : data.results || []
+      setAllOrders(orderList)
+      filterOrders(orderList)
     } catch (err) {
       setError('Failed to load imaging orders')
       console.error(err)
@@ -33,6 +40,43 @@ export default function ImagingQueue({ me, onBack }) {
       setLoading(false)
     }
   }
+
+  function filterOrders(list) {
+    let filtered = list
+
+    // Filter by patient name
+    if (searchPatient.trim()) {
+      const query = searchPatient.toLowerCase()
+      filtered = filtered.filter(o => {
+        const fullName = `${o.patient?.first_name || ''} ${o.patient?.last_name || ''}`.toLowerCase()
+        const mrn = (o.patient?.medical_record_number || '').toLowerCase()
+        return fullName.includes(query) || mrn.includes(query)
+      })
+    }
+
+    // Filter by clinician
+    if (filterClinician.trim()) {
+      filtered = filtered.filter(o => {
+        const clinicianName = o.ordered_by?.first_name || ''
+        return clinicianName.toLowerCase().includes(filterClinician.toLowerCase())
+      })
+    }
+
+    // Filter by date
+    if (filterDate.trim()) {
+      filtered = filtered.filter(o => {
+        const orderDate = new Date(o.created_at).toLocaleDateString()
+        return orderDate === new Date(filterDate).toLocaleDateString()
+      })
+    }
+
+    setOrders(filtered)
+  }
+
+  // Update filtered list when search/filter changes
+  useEffect(() => {
+    filterOrders(allOrders)
+  }, [searchPatient, filterClinician, filterDate, allOrders])
 
   async function handleSubmitResult(e) {
     e.preventDefault()
@@ -69,37 +113,34 @@ export default function ImagingQueue({ me, onBack }) {
 
   if (!selectedOrder) {
     return (
-      <div style={{ background: 'linear-gradient(135deg, #667eea 0%, #764ba2 100%)', minHeight: '100vh', padding: '0' }}>
-        {/* Header */}
-        <div style={{ background: 'rgba(0,0,0,0.3)', padding: '24px', backdropFilter: 'blur(10px)' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '12px', maxWidth: '1400px', margin: '0 auto' }}>
-            <button className="btn btn-icon" onClick={onBack} title="Back" style={{ background: 'rgba(255,255,255,0.2)', color: 'white', border: 'none' }}>
-              <ArrowLeft size={18} />
-            </button>
-            <div style={{ color: 'white' }}>
-              <h1 style={{ margin: '0 0 4px 0', fontSize: '28px', fontWeight: '700' }}>Imaging Radiology Queue</h1>
-              <p style={{ margin: 0, fontSize: '13px', opacity: 0.9 }}>Process imaging orders and enter findings</p>
-            </div>
+      <div style={{ padding: '0' }}>
+        {/* Page Header */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '24px', borderBottom: '1px solid #e5e7eb' }}>
+          <button className="btn btn-icon" onClick={onBack} title="Back">
+            <ArrowLeft size={18} />
+          </button>
+          <div>
+            <h1 style={{ margin: '0', fontSize: '24px', fontWeight: '700', color: '#1f2937' }}>Imaging Radiology Queue</h1>
+            <p style={{ margin: '0', fontSize: '13px', color: '#6b7280', marginTop: '4px' }}>Process imaging orders and enter findings</p>
           </div>
         </div>
 
-        {/* Content */}
-        <div style={{ padding: '24px', maxWidth: '1400px', margin: '0 auto' }}>
-          {error && (
-            <div style={{ background: '#fee2e2', border: '1px solid #fca5a5', color: '#991b1b', padding: '12px 16px', borderRadius: '8px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <AlertCircle size={18} />
-              {error}
-            </div>
-          )}
-          {success && (
-            <div style={{ background: '#dcfce7', border: '1px solid #86efac', color: '#166534', padding: '12px 16px', borderRadius: '8px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-              <CheckCircle size={18} />
-              {success}
-            </div>
-          )}
+        {/* Alerts */}
+        {error && (
+          <div style={{ background: '#fee2e2', border: '1px solid #fca5a5', color: '#991b1b', padding: '12px 16px', margin: '16px', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span>⚠️</span> {error}
+          </div>
+        )}
+        {success && (
+          <div style={{ background: '#dcfce7', border: '1px solid #86efac', color: '#166534', padding: '12px 16px', margin: '16px', borderRadius: '8px', display: 'flex', alignItems: 'center', gap: '8px' }}>
+            <span>✓</span> {success}
+          </div>
+        )}
 
-          {/* Filter Tabs */}
-          <div style={{ display: 'flex', gap: '8px', marginBottom: '24px', background: 'white', padding: '12px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+        {/* Filter Section */}
+        <div style={{ padding: '16px', background: '#f9fafb', borderBottom: '1px solid #e5e7eb' }}>
+          {/* Status Tabs */}
+          <div style={{ display: 'flex', gap: '8px', marginBottom: '16px' }}>
             {['ordered', 'resulted'].map((status) => (
               <button
                 key={status}
@@ -112,8 +153,8 @@ export default function ImagingQueue({ me, onBack }) {
                   color: filterStatus === status ? 'white' : '#6b7280',
                   fontWeight: filterStatus === status ? '600' : '500',
                   cursor: 'pointer',
-                  transition: 'all 0.3s ease',
-                  fontSize: '13px'
+                  fontSize: '13px',
+                  transition: 'all 0.3s ease'
                 }}
               >
                 {statusConfig[status].icon} {statusConfig[status].label}
@@ -134,167 +175,236 @@ export default function ImagingQueue({ me, onBack }) {
                 alignItems: 'center',
                 gap: '6px',
                 fontSize: '13px',
-                fontWeight: '500'
+                fontWeight: '500',
+                transition: 'all 0.3s ease'
               }}
             >
               <RefreshCw size={14} style={{ animation: loading ? 'spin 1s linear infinite' : 'none' }} /> Refresh
             </button>
           </div>
 
-          {/* Loading State */}
-          {loading && (
-            <div style={{ textAlign: 'center', padding: '48px 24px', background: 'white', borderRadius: '12px' }}>
-              <Loader size={40} style={{ margin: '0 auto 16px', animation: 'spin 1s linear infinite', color: '#667eea' }} />
-              <p style={{ color: '#6b7280', fontSize: '14px' }}>Loading imaging orders...</p>
+          {/* Search and Filters */}
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(200px, 1fr))', gap: '12px' }}>
+            {/* Search by Patient */}
+            <div style={{ position: 'relative' }}>
+              <Search size={14} style={{ position: 'absolute', left: '12px', top: '12px', color: '#9ca3af' }} />
+              <input
+                type="text"
+                placeholder="Search by patient name or MRN"
+                value={searchPatient}
+                onChange={(e) => setSearchPatient(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px 10px 36px',
+                  borderRadius: '6px',
+                  border: '1px solid #d1d5db',
+                  fontSize: '13px',
+                  boxSizing: 'border-box'
+                }}
+              />
             </div>
-          )}
 
-          {/* Empty State */}
-          {!loading && orders.length === 0 && (
-            <div style={{ textAlign: 'center', padding: '48px 24px', background: 'white', borderRadius: '12px' }}>
-              <AlertCircle size={48} style={{ margin: '0 auto 16px', color: '#d1d5db' }} />
-              <p style={{ color: '#6b7280', fontSize: '14px', margin: 0 }}>No imaging orders ready for {statusConfig[filterStatus].label.toLowerCase()}</p>
+            {/* Filter by Clinician */}
+            <div style={{ position: 'relative' }}>
+              <User size={14} style={{ position: 'absolute', left: '12px', top: '12px', color: '#9ca3af' }} />
+              <input
+                type="text"
+                placeholder="Filter by clinician"
+                value={filterClinician}
+                onChange={(e) => setFilterClinician(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px 10px 36px',
+                  borderRadius: '6px',
+                  border: '1px solid #d1d5db',
+                  fontSize: '13px',
+                  boxSizing: 'border-box'
+                }}
+              />
             </div>
-          )}
 
-          {/* Orders Grid */}
-          {!loading && orders.length > 0 && (
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(380px, 1fr))', gap: '16px' }}>
-              {orders.map((order) => (
-                <div
-                  key={order.id}
-                  style={{
-                    background: 'white',
-                    borderRadius: '12px',
-                    overflow: 'hidden',
-                    boxShadow: '0 4px 6px rgba(0,0,0,0.1)',
-                    transition: 'all 0.3s ease',
-                    cursor: 'pointer',
-                    border: '2px solid transparent',
-                    hover: 'transform: translateY(-2px), boxShadow: 0 8px 12px rgba(0,0,0,0.15)'
-                  }}
-                  onMouseEnter={(e) => {
-                    e.currentTarget.style.transform = 'translateY(-2px)'
-                    e.currentTarget.style.boxShadow = '0 8px 12px rgba(0,0,0,0.15)'
-                  }}
-                  onMouseLeave={(e) => {
-                    e.currentTarget.style.transform = 'translateY(0)'
-                    e.currentTarget.style.boxShadow = '0 4px 6px rgba(0,0,0,0.1)'
-                  }}
-                >
-                  {/* Card Header */}
-                  <div style={{ background: statusConfig[order.status]?.color || '#6b7280', color: 'white', padding: '16px' }}>
-                    <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', marginBottom: '12px' }}>
-                      <h3 style={{ margin: 0, fontSize: '16px', fontWeight: '700' }}>{order.test_name}</h3>
-                      <span style={{ background: 'rgba(255,255,255,0.3)', padding: '4px 12px', borderRadius: '20px', fontSize: '12px', fontWeight: '600' }}>
-                        {statusConfig[order.status]?.label}
-                      </span>
-                    </div>
-                    <div style={{ fontSize: '12px', opacity: 0.9 }}>
-                      {statusConfig[order.status]?.icon} Ready for processing
-                    </div>
-                  </div>
+            {/* Filter by Date */}
+            <div style={{ position: 'relative' }}>
+              <Calendar size={14} style={{ position: 'absolute', left: '12px', top: '12px', color: '#9ca3af' }} />
+              <input
+                type="date"
+                value={filterDate}
+                onChange={(e) => setFilterDate(e.target.value)}
+                style={{
+                  width: '100%',
+                  padding: '10px 12px 10px 36px',
+                  borderRadius: '6px',
+                  border: '1px solid #d1d5db',
+                  fontSize: '13px',
+                  boxSizing: 'border-box'
+                }}
+              />
+            </div>
 
-                  {/* Card Body */}
-                  <div style={{ padding: '16px' }}>
-                    <div style={{ marginBottom: '12px' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: '8px', marginBottom: '8px', color: '#374151', fontSize: '13px' }}>
-                        <User size={14} />
-                        <strong>{order.patient?.first_name} {order.patient?.last_name}</strong>
-                      </div>
-                      {order.patient?.medical_record_number && (
-                        <div style={{ fontSize: '12px', color: '#9ca3af' }}>MRN: {order.patient.medical_record_number}</div>
-                      )}
-                    </div>
+            {/* Clear Filters Button */}
+            {(searchPatient || filterClinician || filterDate) && (
+              <button
+                onClick={() => {
+                  setSearchPatient('')
+                  setFilterClinician('')
+                  setFilterDate('')
+                }}
+                style={{
+                  padding: '10px 12px',
+                  borderRadius: '6px',
+                  border: '1px solid #d1d5db',
+                  background: 'white',
+                  color: '#6b7280',
+                  cursor: 'pointer',
+                  fontSize: '13px',
+                  fontWeight: '500'
+                }}
+              >
+                Clear Filters
+              </button>
+            )}
+          </div>
+        </div>
 
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: '12px', marginBottom: '12px', paddingBottom: '12px', borderBottom: '1px solid #e5e7eb' }}>
-                      <div>
-                        <div style={{ fontSize: '11px', color: '#9ca3af', textTransform: 'uppercase', fontWeight: '600', marginBottom: '2px' }}>Ordered</div>
-                        <div style={{ fontSize: '13px', color: '#374151' }}>
-                          <Clock size={12} style={{ display: 'inline-block', marginRight: '4px' }} />
-                          {new Date(order.created_at).toLocaleString()}
-                        </div>
-                      </div>
-                      <div>
-                        <div style={{ fontSize: '11px', color: '#9ca3af', textTransform: 'uppercase', fontWeight: '600', marginBottom: '2px' }}>Amount</div>
-                        <div style={{ fontSize: '13px', color: '#374151', fontWeight: '600' }}>${(order.price_cents / 100).toFixed(2)}</div>
-                      </div>
-                    </div>
-
-                    {order.encounter && (
-                      <div style={{ fontSize: '12px', color: '#9ca3af', marginBottom: '12px' }}>
-                        <Stethoscope size={12} style={{ display: 'inline-block', marginRight: '4px' }} />
-                        Encounter #{order.encounter.id}
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Card Footer */}
-                  <div style={{ padding: '12px 16px', background: '#f9fafb', borderTop: '1px solid #e5e7eb' }}>
-                    <button
-                      onClick={() => {
-                        setSelectedOrder(order)
-                        setResultForm({ findings: '', impression: '' })
-                        setError('')
-                      }}
+        {/* Table Section */}
+        <div style={{ padding: '16px' }}>
+          {loading ? (
+            <div style={{ textAlign: 'center', padding: '48px', color: '#6b7280' }}>
+              <div style={{ animation: 'spin 1s linear infinite', display: 'inline-block', marginBottom: '12px' }}>
+                ⟳
+              </div>
+              <p style={{ margin: 0, fontSize: '14px' }}>Loading imaging orders...</p>
+            </div>
+          ) : orders.length === 0 ? (
+            <div style={{ textAlign: 'center', padding: '48px', color: '#6b7280' }}>
+              <FileText size={48} style={{ margin: '0 auto 16px', opacity: 0.5 }} />
+              <p style={{ margin: 0, fontSize: '14px' }}>No imaging orders found</p>
+            </div>
+          ) : (
+            <div style={{ overflowX: 'auto', borderRadius: '8px', border: '1px solid #e5e7eb' }}>
+              <table className="data-table" style={{ width: '100%', borderCollapse: 'collapse' }}>
+                <thead>
+                  <tr style={{ background: '#f9fafb', borderBottom: '2px solid #e5e7eb' }}>
+                    <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase' }}>Patient Name</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase' }}>MRN</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase' }}>Imaging Test</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase' }}>Ordered By</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase' }}>Ordered Date</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'left', fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase' }}>Status</th>
+                    <th style={{ padding: '12px 16px', textAlign: 'center', fontSize: '12px', fontWeight: '600', color: '#6b7280', textTransform: 'uppercase' }}>Action</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {orders.map((order, idx) => (
+                    <tr
+                      key={order.id}
                       style={{
-                        width: '100%',
-                        padding: '10px 16px',
-                        borderRadius: '8px',
-                        border: 'none',
-                        background: '#667eea',
-                        color: 'white',
-                        fontWeight: '600',
-                        cursor: 'pointer',
-                        fontSize: '13px',
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'center',
-                        gap: '6px',
+                        borderBottom: '1px solid #e5e7eb',
+                        background: idx % 2 === 0 ? '#ffffff' : '#f9fafb',
                         transition: 'all 0.3s ease'
                       }}
                       onMouseEnter={(e) => {
-                        e.currentTarget.style.background = '#5a67d8'
-                        e.currentTarget.style.transform = 'scale(1.02)'
+                        e.currentTarget.style.background = '#f0f4ff'
                       }}
                       onMouseLeave={(e) => {
-                        e.currentTarget.style.background = '#667eea'
-                        e.currentTarget.style.transform = 'scale(1)'
+                        e.currentTarget.style.background = idx % 2 === 0 ? '#ffffff' : '#f9fafb'
                       }}
                     >
-                      <FileText size={14} />
-                      {order.status === 'ordered' ? 'Enter Result' : 'View Result'}
-                    </button>
-                  </div>
-                </div>
-              ))}
+                      <td style={{ padding: '12px 16px', fontSize: '13px', fontWeight: '500', color: '#1f2937' }}>
+                        {order.patient?.first_name} {order.patient?.last_name}
+                      </td>
+                      <td style={{ padding: '12px 16px', fontSize: '13px', color: '#6b7280' }}>
+                        {order.patient?.medical_record_number || 'N/A'}
+                      </td>
+                      <td style={{ padding: '12px 16px', fontSize: '13px', fontWeight: '500', color: '#1f2937' }}>
+                        {order.test_name}
+                      </td>
+                      <td style={{ padding: '12px 16px', fontSize: '13px', color: '#6b7280' }}>
+                        {order.ordered_by?.first_name} {order.ordered_by?.last_name}
+                      </td>
+                      <td style={{ padding: '12px 16px', fontSize: '13px', color: '#6b7280' }}>
+                        {new Date(order.created_at).toLocaleString()}
+                      </td>
+                      <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                        <span
+                          style={{
+                            display: 'inline-block',
+                            padding: '4px 12px',
+                            borderRadius: '12px',
+                            fontSize: '12px',
+                            fontWeight: '600',
+                            background: statusConfig[order.status]?.color,
+                            color: 'white'
+                          }}
+                        >
+                          {statusConfig[order.status]?.label}
+                        </span>
+                      </td>
+                      <td style={{ padding: '12px 16px', textAlign: 'center' }}>
+                        <button
+                          onClick={() => {
+                            setSelectedOrder(order)
+                            setResultForm({ findings: '', impression: '' })
+                            setError('')
+                          }}
+                          style={{
+                            padding: '6px 12px',
+                            borderRadius: '6px',
+                            border: 'none',
+                            background: '#667eea',
+                            color: 'white',
+                            fontWeight: '600',
+                            cursor: 'pointer',
+                            fontSize: '12px',
+                            transition: 'all 0.3s ease'
+                          }}
+                          onMouseEnter={(e) => {
+                            e.currentTarget.style.background = '#5a67d8'
+                          }}
+                          onMouseLeave={(e) => {
+                            e.currentTarget.style.background = '#667eea'
+                          }}
+                        >
+                          {order.status === 'ordered' ? 'Enter Result' : 'View'}
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           )}
 
-          <style>{`
-            @keyframes spin {
-              from { transform: rotate(0deg); }
-              to { transform: rotate(360deg); }
-            }
-          `}</style>
+          {/* Summary */}
+          {!loading && orders.length > 0 && (
+            <div style={{ marginTop: '12px', textAlign: 'right', fontSize: '12px', color: '#6b7280' }}>
+              Showing {orders.length} of {allOrders.length} orders
+            </div>
+          )}
         </div>
+
+        <style>{`
+          @keyframes spin {
+            from { transform: rotate(0deg); }
+            to { transform: rotate(360deg); }
+          }
+          .data-table { background: white; }
+        `}</style>
       </div>
     )
   }
 
   // Result Entry Form
   return (
-    <div style={{ background: '#f3f4f6', minHeight: '100vh' }}>
+    <div>
       {/* Header */}
-      <div style={{ background: 'white', borderBottom: '1px solid #e5e7eb' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '12px', maxWidth: '1000px', margin: '0 auto', padding: '24px' }}>
-          <button className="btn btn-icon" onClick={() => setSelectedOrder(null)} title="Back" style={{ background: '#f3f4f6', border: 'none' }}>
-            <ArrowLeft size={18} />
-          </button>
-          <div>
-            <h1 style={{ margin: '0 0 4px 0', fontSize: '24px', fontWeight: '700', color: '#1f2937' }}>Imaging Result Entry</h1>
-            <p style={{ margin: 0, fontSize: '13px', color: '#6b7280' }}>{selectedOrder.test_name}</p>
-          </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: '12px', padding: '24px', borderBottom: '1px solid #e5e7eb' }}>
+        <button className="btn btn-icon" onClick={() => setSelectedOrder(null)} title="Back">
+          <ArrowLeft size={18} />
+        </button>
+        <div>
+          <h1 style={{ margin: '0', fontSize: '24px', fontWeight: '700', color: '#1f2937' }}>Imaging Result Entry</h1>
+          <p style={{ margin: '0', fontSize: '13px', color: '#6b7280', marginTop: '4px' }}>{selectedOrder.test_name}</p>
         </div>
       </div>
 
@@ -302,19 +412,17 @@ export default function ImagingQueue({ me, onBack }) {
       <div style={{ padding: '24px', maxWidth: '1000px', margin: '0 auto' }}>
         {error && (
           <div style={{ background: '#fee2e2', border: '1px solid #fca5a5', color: '#991b1b', padding: '12px 16px', borderRadius: '8px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <AlertCircle size={18} />
-            {error}
+            <span>⚠️</span> {error}
           </div>
         )}
         {success && (
           <div style={{ background: '#dcfce7', border: '1px solid #86efac', color: '#166534', padding: '12px 16px', borderRadius: '8px', marginBottom: '16px', display: 'flex', alignItems: 'center', gap: '8px' }}>
-            <CheckCircle size={18} />
-            {success}
+            <span>✓</span> {success}
           </div>
         )}
 
         {/* Patient Info Panel */}
-        <div style={{ background: 'white', borderRadius: '12px', padding: '20px', marginBottom: '24px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+        <div style={{ background: 'white', borderRadius: '8px', padding: '20px', marginBottom: '24px', border: '1px solid #e5e7eb' }}>
           <h2 style={{ margin: '0 0 16px 0', fontSize: '16px', fontWeight: '700', color: '#1f2937' }}>Patient Information</h2>
           <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: '16px' }}>
             <div>
@@ -339,7 +447,7 @@ export default function ImagingQueue({ me, onBack }) {
         </div>
 
         {/* Findings Form */}
-        <form onSubmit={handleSubmitResult} style={{ background: 'white', borderRadius: '12px', padding: '20px', boxShadow: '0 1px 3px rgba(0,0,0,0.1)' }}>
+        <form onSubmit={handleSubmitResult} style={{ background: 'white', borderRadius: '8px', padding: '20px', border: '1px solid #e5e7eb' }}>
           <h2 style={{ margin: '0 0 20px 0', fontSize: '16px', fontWeight: '700', color: '#1f2937' }}>Imaging Findings</h2>
 
           <div style={{ marginBottom: '20px' }}>
@@ -355,22 +463,13 @@ export default function ImagingQueue({ me, onBack }) {
               style={{
                 width: '100%',
                 padding: '12px',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 border: '1px solid #d1d5db',
                 fontFamily: 'monospace',
                 fontSize: '13px',
                 fontWeight: '400',
                 lineHeight: '1.6',
-                boxSizing: 'border-box',
-                transition: 'all 0.3s ease'
-              }}
-              onFocus={(e) => {
-                e.currentTarget.style.borderColor = '#667eea'
-                e.currentTarget.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)'
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.borderColor = '#d1d5db'
-                e.currentTarget.style.boxShadow = 'none'
+                boxSizing: 'border-box'
               }}
             />
             <div style={{ fontSize: '12px', color: '#9ca3af', marginTop: '6px' }}>
@@ -390,22 +489,13 @@ export default function ImagingQueue({ me, onBack }) {
               style={{
                 width: '100%',
                 padding: '12px',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 border: '1px solid #d1d5db',
                 fontFamily: 'monospace',
                 fontSize: '13px',
                 fontWeight: '400',
                 lineHeight: '1.6',
-                boxSizing: 'border-box',
-                transition: 'all 0.3s ease'
-              }}
-              onFocus={(e) => {
-                e.currentTarget.style.borderColor = '#667eea'
-                e.currentTarget.style.boxShadow = '0 0 0 3px rgba(102, 126, 234, 0.1)'
-              }}
-              onBlur={(e) => {
-                e.currentTarget.style.borderColor = '#d1d5db'
-                e.currentTarget.style.boxShadow = 'none'
+                boxSizing: 'border-box'
               }}
             />
             <div style={{ fontSize: '12px', color: '#9ca3af', marginTop: '6px' }}>
@@ -421,20 +511,13 @@ export default function ImagingQueue({ me, onBack }) {
               disabled={submitting}
               style={{
                 padding: '10px 20px',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 border: '1px solid #d1d5db',
                 background: 'white',
                 color: '#374151',
                 fontWeight: '600',
                 cursor: 'pointer',
-                fontSize: '13px',
-                transition: 'all 0.3s ease'
-              }}
-              onMouseEnter={(e) => {
-                e.currentTarget.style.background = '#f3f4f6'
-              }}
-              onMouseLeave={(e) => {
-                e.currentTarget.style.background = 'white'
+                fontSize: '13px'
               }}
             >
               Cancel
@@ -444,7 +527,7 @@ export default function ImagingQueue({ me, onBack }) {
               disabled={submitting || !resultForm.findings.trim()}
               style={{
                 padding: '10px 20px',
-                borderRadius: '8px',
+                borderRadius: '6px',
                 border: 'none',
                 background: !resultForm.findings.trim() ? '#d1d5db' : '#667eea',
                 color: 'white',
@@ -453,20 +536,7 @@ export default function ImagingQueue({ me, onBack }) {
                 fontSize: '13px',
                 display: 'flex',
                 alignItems: 'center',
-                gap: '6px',
-                transition: 'all 0.3s ease'
-              }}
-              onMouseEnter={(e) => {
-                if (!submitting && resultForm.findings.trim()) {
-                  e.currentTarget.style.background = '#5a67d8'
-                  e.currentTarget.style.transform = 'scale(1.02)'
-                }
-              }}
-              onMouseLeave={(e) => {
-                if (!submitting && resultForm.findings.trim()) {
-                  e.currentTarget.style.background = '#667eea'
-                  e.currentTarget.style.transform = 'scale(1)'
-                }
+                gap: '6px'
               }}
             >
               <Send size={14} />

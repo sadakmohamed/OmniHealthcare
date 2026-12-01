@@ -692,14 +692,39 @@ class ImagingTestSerializer(TenantSerializer):
 
 class ImagingOrderSerializer(TenantSerializer):
     care_type = serializers.SerializerMethodField()
+    patient = serializers.SerializerMethodField()
+    ordered_by = serializers.SerializerMethodField()
 
     class Meta:
         model = ImagingOrder
         fields = "__all__"
-        read_only_fields = ["organization", "created_at", "updated_at", "ordered_by", "bill"]
+        read_only_fields = ["organization", "created_at", "updated_at", "bill"]
 
     def get_care_type(self, obj):
         return "ipd" if obj.admission_id else "opd"
+    
+    def get_patient(self, obj):
+        if obj.patient:
+            return {
+                "id": obj.patient.id,
+                "first_name": obj.patient.first_name,
+                "last_name": obj.patient.last_name,
+                "medical_record_number": obj.patient.medical_record_number,
+                "phone": obj.patient.phone,
+                "date_of_birth": obj.patient.date_of_birth,
+            }
+        return None
+    
+    def get_ordered_by(self, obj):
+        if obj.ordered_by:
+            return {
+                "id": obj.ordered_by.id,
+                "first_name": obj.ordered_by.first_name,
+                "last_name": obj.ordered_by.last_name,
+                "username": obj.ordered_by.username,
+                "role": obj.ordered_by.role,
+            }
+        return None
 
 
 class ImagingResultSerializer(TenantSerializer):

@@ -2093,7 +2093,7 @@ class ImagingOrderViewSet(TenantViewSet):
     http_method_names = ["get", "post", "patch", "head", "options"]
 
     def get_queryset(self):
-        qs = super().get_queryset()
+        qs = super().get_queryset().select_related("patient", "ordered_by")
         status = self.request.query_params.get("status")
         patient_id = self.request.query_params.get("patient")
         encounter_id = self.request.query_params.get("encounter")
