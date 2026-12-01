@@ -90,6 +90,7 @@ export default function ImagingQueue({ me, onBack }) {
     try {
       const payload = {
         order: selectedOrder.id,
+        patient: selectedOrder.patient.id,
         findings: resultForm.findings.trim(),
         impression: resultForm.impression.trim() || ''
       }

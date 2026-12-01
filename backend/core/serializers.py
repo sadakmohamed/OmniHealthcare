@@ -692,7 +692,7 @@ class ImagingTestSerializer(TenantSerializer):
 
 class ImagingOrderSerializer(TenantSerializer):
     care_type = serializers.SerializerMethodField()
-    patient = serializers.SerializerMethodField()
+    patient_details = serializers.SerializerMethodField()
     ordered_by = serializers.SerializerMethodField()
 
     class Meta:
@@ -703,7 +703,7 @@ class ImagingOrderSerializer(TenantSerializer):
     def get_care_type(self, obj):
         return "ipd" if obj.admission_id else "opd"
     
-    def get_patient(self, obj):
+    def get_patient_details(self, obj):
         if obj.patient:
             return {
                 "id": obj.patient.id,

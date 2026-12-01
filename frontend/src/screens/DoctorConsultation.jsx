@@ -335,8 +335,7 @@ export default function DoctorConsultation({ patient, me, onBack }) {
         const payload = {
           patient: patient.id,
           encounter: encounter ? encounter.id : null,
-          test_name: test.test_name,
-          price_cents: Math.round(test.price * 100)
+          test_name: test.test_name
         }
         await createImagingOrder(payload)
       }
