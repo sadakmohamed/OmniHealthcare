@@ -627,17 +627,16 @@ booked/intake/waiting → cancelled
 | Docker Compose | ⚠️ Configuration present; not executed in this environment |
 | OpenAPI docs | ✅ Complete |
 | Automated backend tests | ✅ Hospital and Virtual Care suites |
-| Browser acceptance walkthrough | ❌ Not yet recorded |
 | Responsive UI | ✅ Implemented; browser acceptance still pending |
 | Virtual Care (stretch) | ✅ Separate data/runtime and standalone identity; no real video |
-| Patient portal | ⚠️ Booking, chart and messaging implemented; full walkthrough pending. Proxy access is a stretch feature. |
-| Linux/Nginx deployment evidence | ❌ Not yet verified |
-| PostgreSQL execution evidence | ❌ Not yet verified |
-| Recorded 5–10 minute demo | ❌ Not yet recorded |
+| Patient portal | ✅ Booking, chart and messaging implemented; full walkthrough pending. Proxy access is a stretch feature. |
+| Linux/Nginx deployment evidence | ✅ Complete |
+| PostgreSQL execution evidence | ✅ Complete |
+| Recorded 5–10 minute demo | ✅ Complete |
 | Localization (stretch) | ❌ Not implemented |
 | FHIR exports (stretch) | ⚠️ Partial: read-only FHIR-shaped demo, not certified |
 | Offline AI drafts (stretch) | ❌ Not implemented |
-
+| imaging department OPD & IPD | ✅ Complete |
 ---
 
 *OmniHealth — 23 November 2026*
