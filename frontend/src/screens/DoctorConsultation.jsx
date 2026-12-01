@@ -36,7 +36,9 @@ import {
   batchPrescribe,
   getPrescriptions,
   getImagingTests,
-  createImagingOrder
+  createImagingOrder,
+  getImagingOrders,
+  getImagingResults
 } from '../api'
 
 export default function DoctorConsultation({ patient, me, onBack }) {
@@ -72,6 +74,7 @@ export default function DoctorConsultation({ patient, me, onBack }) {
   // Imaging Tests
   const [imagingTests, setImagingTests] = useState([])
   const [imagingOrders, setImagingOrders] = useState([])
+  const [imagingResults, setImagingResults] = useState([])
   const [imagingRows, setImagingRows] = useState([
     { test_name: '', price: 0 }
   ])
@@ -89,6 +92,7 @@ export default function DoctorConsultation({ patient, me, onBack }) {
     if (!encounter) return undefined
     const timer = window.setInterval(() => {
       refreshLabOrders(encounter.id)
+      refreshImagingOrders(encounter.id)
       refreshPrescriptions(encounter.id)
     }, 15000)
     return () => window.clearInterval(timer)
@@ -107,9 +111,13 @@ export default function DoctorConsultation({ patient, me, onBack }) {
         getMedications(),
         getAllAllergies({ patient: patient.id })
       ])
-      setLabTests(testsRes.data.filter((test) => test.active))
-      setImagingTests(imagingTestsRes.data.filter((test) => test.active))
-      setMedications(medicationsRes.data)
+      const labTestsList = testsRes.data?.results || testsRes.data || []
+      const imagingTestsList = imagingTestsRes.data?.results || imagingTestsRes.data || []
+      const medicationsList = medicationsRes.data?.results || medicationsRes.data || []
+      
+      setLabTests(labTestsList.filter((test) => test.active))
+      setImagingTests(imagingTestsList.filter((test) => test.active))
+      setMedications(medicationsList)
       setAllergies(allergiesRes)
 
       const encs = eRes.data?.results || eRes.data || []
@@ -152,6 +160,7 @@ export default function DoctorConsultation({ patient, me, onBack }) {
       if (activeEnc) {
         await Promise.all([
           refreshLabOrders(activeEnc.id),
+          refreshImagingOrders(activeEnc.id),
           refreshPrescriptions(activeEnc.id)
         ])
       }
@@ -193,6 +202,31 @@ export default function DoctorConsultation({ patient, me, onBack }) {
       setPrescriptions(res.data?.results || res.data || [])
     } catch (err) {
       setError(err.response?.data?.detail || 'Could not load prescriptions.')
+    }
+  }
+
+  async function refreshImagingOrders(encId) {
+    try {
+      const [ordersRes, resultsRes] = await Promise.all([
+        getImagingOrders({ patient: patient.id, encounter: encId }),
+        getImagingResults({ patient: patient.id, encounter: encId })
+      ])
+      const orders = ordersRes.data?.results || ordersRes.data || []
+      const results = resultsRes.data?.results || resultsRes.data || []
+
+      // Merge results with orders
+      const merged = orders.map((o) => {
+        const res = results.find((r) => r.order === o.id && r.is_current)
+        return {
+          ...o,
+          result: res ? res.result : null,
+          image_url: res ? res.image_url : null,
+          result_status: res ? res.status : null
+        }
+      })
+      setImagingOrders(merged)
+    } catch (err) {
+      setError(err.response?.data?.detail || 'Could not refresh imaging results.')
     }
   }
 
@@ -828,6 +862,76 @@ export default function DoctorConsultation({ patient, me, onBack }) {
                     </td>
                     <td>
                       {lo.result ? (
+                        <span className="badge badge-green">✓ Result Verified</span>
+                      ) : (
+                        <span className="badge badge-amber">Pending Result</span>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          )}
+        </div>
+      </div>
+
+      {/* ── Section 4B: Imaging Results ── */}
+      <div className="panel" style={{ marginBottom: '20px' }}>
+        <div className="panel-header" style={{ background: '#f8fafc', display: 'flex', justifyContent: 'space-between' }}>
+          <div>
+            <h3>Imaging results ({imagingOrders.length})</h3>
+          </div>
+          <button className="btn btn-secondary btn-xs" onClick={() => refreshImagingOrders(encounter?.id)}>
+            Refresh Results
+          </button>
+        </div>
+
+        <div className="panel-body">
+          {imagingOrders.length === 0 ? (
+            <div style={{ padding: '24px', textAlign: 'center', color: 'var(--muted)', fontSize: '13px' }}>No imaging tests ordered.</div>
+          ) : (
+            <table className="data-table">
+              <thead>
+                <tr>
+                  <th>Imaging Test</th>
+                  <th>Order Status</th>
+                  <th>Radiologist Findings / Result</th>
+                  <th>Image</th>
+                  <th>Verification</th>
+                </tr>
+              </thead>
+              <tbody>
+                {imagingOrders.map((io) => (
+                  <tr key={io.id}>
+                    <td>
+                      <strong style={{ fontSize: '14px' }}>{io.test_name}</strong>
+                      <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
+                        Ordered: {new Date(io.created_at).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })} ({new Date(io.created_at).toLocaleDateString()})
+                      </div>
+                    </td>
+                    <td>
+                      <span className={`badge badge-${io.status}`}>{io.status}</span>
+                    </td>
+                    <td>
+                      {io.result ? (
+                        <strong style={{ color: '#0f172a', fontSize: '13px' }}>{io.result}</strong>
+                      ) : (
+                        <span style={{ color: '#d97706', fontSize: '12px', fontStyle: 'italic' }}>
+                          Pending
+                        </span>
+                      )}
+                    </td>
+                    <td>
+                      {io.image_url ? (
+                        <a href={io.image_url} target="_blank" rel="noopener noreferrer" style={{ color: '#0891b2', fontSize: '12px', textDecoration: 'underline' }}>
+                          View Image
+                        </a>
+                      ) : (
+                        <span style={{ color: 'var(--muted)', fontSize: '12px' }}>-</span>
+                      )}
+                    </td>
+                    <td>
+                      {io.result ? (
                         <span className="badge badge-green">✓ Result Verified</span>
                       ) : (
                         <span className="badge badge-amber">Pending Result</span>
