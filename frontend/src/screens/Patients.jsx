@@ -22,6 +22,7 @@ import {
   getVitals,
   getPrescriptions,
   getLabResults,
+  getImagingResults,
   getAllAllergies,
   getMedicalHistories
 } from '../api'
@@ -43,7 +44,8 @@ export default function Patients({ me, onNavigate, listFilters }) {
     encounters: [],
     vitals: [],
     prescriptions: [],
-    labResults: []
+    labResults: [],
+    imagingResults: []
   })
   const [loadingDetails, setLoadingDetails] = useState(false)
 
@@ -125,13 +127,14 @@ export default function Patients({ me, onNavigate, listFilters }) {
     setSelectedPatient(patient)
     setLoadingDetails(true)
     try {
-      const [allRes, histRes, encRes, vitRes, rxRes, labRes] = await Promise.all([
+      const [allRes, histRes, encRes, vitRes, rxRes, labRes, imgRes] = await Promise.all([
         getAllAllergies({ patient: patient.id }),
         getMedicalHistories({ patient: patient.id }).catch(() => ({ data: [] })),
         getEncounters({ patient: patient.id }).catch(() => ({ data: [] })),
         getVitals({ patient: patient.id }).catch(() => ({ data: [] })),
         getPrescriptions({ patient: patient.id }).catch(() => ({ data: [] })),
-        getLabResults({ patient: patient.id }).catch(() => ({ data: [] }))
+        getLabResults({ patient: patient.id }).catch(() => ({ data: [] })),
+        getImagingResults({ patient: patient.id }).catch(() => ({ data: [] }))
       ])
 
       setPatientDetails({
@@ -140,7 +143,8 @@ export default function Patients({ me, onNavigate, listFilters }) {
         encounters: encRes.data?.results || encRes.data || [],
         vitals: vitRes.data?.results || vitRes.data || [],
         prescriptions: rxRes.data?.results || rxRes.data || [],
-        labResults: labRes.data?.results || labRes.data || []
+        labResults: labRes.data?.results || labRes.data || [],
+        imagingResults: imgRes.data?.results || imgRes.data || []
       })
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load patient allergies and chart.')
@@ -557,6 +561,38 @@ export default function Patients({ me, onNavigate, listFilters }) {
                             </div>
                             <div style={{ fontSize: '11px', color: 'var(--muted)' }}>
                               Ref Range: {lr.reference_range || 'Standard'} &bull; Date: {new Date(lr.created_at).toLocaleDateString()}
+                            </div>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Imaging Results */}
+                  <div>
+                    <h4 style={{ fontSize: '14px', marginBottom: '8px', display: 'flex', alignItems: 'center', gap: '6px' }}>
+                      <HeartPulse size={16} color="#f97316" /> Imaging Reports ({patientDetails.imagingResults.length})
+                    </h4>
+                    {patientDetails.imagingResults.length === 0 ? (
+                      <div style={{ fontSize: '13px', color: 'var(--muted)' }}>No completed imaging results.</div>
+                    ) : (
+                      <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                        {patientDetails.imagingResults.map((ir) => (
+                          <div key={ir.id} style={{ background: '#fff7ed', padding: '8px 12px', borderRadius: '6px', border: '1px solid #fed7aa', fontSize: '13px' }}>
+                            <div style={{ display: 'flex', justifyContent: 'space-between' }}>
+                              <strong>Test: {ir.order?.test_name || 'Imaging'}</strong>
+                              <span className="badge badge-blue">{ir.status || 'completed'}</span>
+                            </div>
+                            <div style={{ marginTop: '6px', fontSize: '12px', color: '#333' }}>
+                              <strong>Findings:</strong> {ir.findings}
+                            </div>
+                            {ir.impression && (
+                              <div style={{ marginTop: '4px', fontSize: '12px', color: '#333' }}>
+                                <strong>Impression:</strong> {ir.impression}
+                              </div>
+                            )}
+                            <div style={{ fontSize: '11px', color: 'var(--muted)', marginTop: '4px' }}>
+                              Date: {new Date(ir.created_at).toLocaleDateString()}
                             </div>
                           </div>
                         ))}

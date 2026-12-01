@@ -26,6 +26,10 @@ import {
   getLabOrders,
   getLabResults,
   getLabTests,
+  getImagingTests,
+  getImagingOrders,
+  getImagingResults,
+  createImagingOrder,
   getMedicalHistories,
   getVitals,
   updateInpatientAdmission,
@@ -37,6 +41,7 @@ const TABS = [
   { id: 'vitals', label: 'Vitals', icon: HeartPulse },
   { id: 'drug-sheet', label: 'Drug sheet', icon: Pill },
   { id: 'labs', label: 'Labs', icon: FlaskConical },
+  { id: 'imaging', label: 'Imaging', icon: HeartPulse },
   { id: 'plan', label: 'Plan', icon: Stethoscope },
   { id: 'doctor-notes', label: 'Doctor note', icon: FileText }
 ]
@@ -72,6 +77,7 @@ function localDateTimeValue() {
 export default function Inpatients({ me, listFilters }) {
   const [admissions, setAdmissions] = useState([])
   const [labTests, setLabTests] = useState([])
+  const [imagingTests, setImagingTests] = useState([])
   const [selectedAdmission, setSelectedAdmission] = useState(null)
   const [records, setRecords] = useState({
     histories: [],
@@ -80,6 +86,8 @@ export default function Inpatients({ me, listFilters }) {
     plans: [],
     labOrders: [],
     labResults: [],
+    imagingOrders: [],
+    imagingResults: [],
     notes: []
   })
   const [activeTab, setActiveTab] = useState('history')
@@ -96,9 +104,10 @@ export default function Inpatients({ me, listFilters }) {
 
   useEffect(() => {
     if (!['admin', 'clinician'].includes(me?.role)) return
-    getLabTests()
-      .then((response) => setLabTests(response.data.filter((test) => test.active)))
-      .catch((err) => setError(err.response?.data?.detail || 'Unable to load the laboratory catalog.'))
+    Promise.all([
+      getLabTests().then((response) => setLabTests(response.data.filter((test) => test.active))).catch((err) => setError(err.response?.data?.detail || 'Unable to load the laboratory catalog.')),
+      getImagingTests().then((response) => setImagingTests(response.data.filter((test) => test.active))).catch((err) => setError(err.response?.data?.detail || 'Unable to load the imaging catalog.'))
+    ])
   }, [me?.role])
 
   const refreshAdmissions = useCallback(async (showLoading = false, isActive = () => true) => {
@@ -146,15 +155,19 @@ export default function Inpatients({ me, listFilters }) {
     let active = true
     const refreshLabRecords = async () => {
       try {
-        const [orderResponse, resultResponse] = await Promise.all([
+        const [orderResponse, resultResponse, imagingOrderResponse, imagingResultResponse] = await Promise.all([
           getLabOrders({ admission: selectedAdmissionId }),
-          getLabResults({ patient: selectedAdmissionPatient })
+          getLabResults({ patient: selectedAdmissionPatient }),
+          getImagingOrders({ admission: selectedAdmissionId }).catch(() => ({ data: [] })),
+          getImagingResults({ patient: selectedAdmissionPatient }).catch(() => ({ data: [] }))
         ])
         if (!active) return
         setRecords((current) => ({
           ...current,
           labOrders: listFromResponse(orderResponse),
-          labResults: listFromResponse(resultResponse)
+          labResults: listFromResponse(resultResponse),
+          imagingOrders: listFromResponse(imagingOrderResponse),
+          imagingResults: listFromResponse(imagingResultResponse)
         }))
       } catch (err) {
         if (active) setError(err.response?.data?.detail || 'Unable to refresh inpatient lab results.')
@@ -180,6 +193,8 @@ export default function Inpatients({ me, listFilters }) {
         planResponse,
         orderResponse,
         resultResponse,
+        imagingOrderResponse,
+        imagingResultResponse,
         noteResponse
       ] = await Promise.all([
         getMedicalHistories(params),
@@ -188,6 +203,8 @@ export default function Inpatients({ me, listFilters }) {
         getInpatientMedicationPlans(admissionParams),
         getLabOrders(admissionParams),
         getLabResults(params),
+        getImagingOrders(admissionParams).catch(() => ({ data: [] })),
+        getImagingResults(params).catch(() => ({ data: [] })),
         getInpatientDoctorNotes(admissionParams)
       ])
       setRecords({
@@ -197,6 +214,8 @@ export default function Inpatients({ me, listFilters }) {
         plans: listFromResponse(planResponse),
         labOrders: listFromResponse(orderResponse),
         labResults: listFromResponse(resultResponse),
+        imagingOrders: listFromResponse(imagingOrderResponse),
+        imagingResults: listFromResponse(imagingResultResponse),
         notes: listFromResponse(noteResponse)
       })
       setSelectedAdmission(admission)
@@ -233,6 +252,7 @@ export default function Inpatients({ me, listFilters }) {
         notes: ''
       },
       labs: { investigations: [{ test_name: '' }] },
+      imaging: { imagingTests: [{ test_name: '' }] },
       plan: { plans: [{ medication: '', dosage: '', frequency: '', instructions: '' }] },
       note: { content: '' }
     }
@@ -342,6 +362,19 @@ export default function Inpatients({ me, listFilters }) {
             test_name: item.test_name.trim()
           }))
         })
+      } else if (modalType === 'imaging') {
+        const imagingTests = form.imagingTests.filter((item) => item.test_name.trim())
+        if (!imagingTests.length) {
+          setError('Enter at least one imaging test.')
+          return
+        }
+        for (const test of imagingTests) {
+          await createImagingOrder({
+            patient: selectedAdmission.patient,
+            admission: selectedAdmission.id,
+            test_name: test.test_name.trim()
+          })
+        }
       } else if (modalType === 'note') {
         await createInpatientDoctorNote({
           admission: selectedAdmission.id,
@@ -524,6 +557,37 @@ export default function Inpatients({ me, listFilters }) {
         ['Date & time', 'Investigation', 'Status', 'Result', 'Reference range'],
         resultRows,
         'No laboratory orders or results.'
+      )
+    }
+
+    if (activeTab === 'imaging') {
+      const resultRows = records.imagingOrders.flatMap((order) => {
+        const matches = records.imagingResults.filter((item) => item.order === order.id)
+        if (!matches.length) {
+          return [(
+            <tr key={`imaging-order-${order.id}`}>
+              <td>{formatDateTime(order.created_at)}</td>
+              <td>{order.test_name}</td>
+              <td><span className={`badge badge-${order.status}`}>{order.status.replaceAll('_', ' ')}</span></td>
+              <td>—</td>
+              <td>—</td>
+            </tr>
+          )]
+        }
+        return matches.map((result) => (
+          <tr key={result.id}>
+            <td>{formatDateTime(result.created_at)}</td>
+            <td>{order.test_name}</td>
+            <td><span className={`badge badge-${result.status}`}>{result.is_current ? result.status : 'Superseded'}</span></td>
+            <td>{result.findings || '—'}</td>
+            <td>{result.impression || '—'}</td>
+          </tr>
+        ))
+      })
+      return renderTable(
+        ['Date & time', 'Test', 'Status', 'Findings', 'Impression'],
+        resultRows,
+        'No imaging orders or results.'
       )
     }
 
@@ -736,6 +800,36 @@ export default function Inpatients({ me, listFilters }) {
         </>
       )
     }
+    if (modalType === 'imaging') {
+      return (
+        <>
+          <div className="inpatient-row-heading">
+            <strong>Imaging tests</strong>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => addFormRow('imagingTests', { test_name: '' })}>
+              <Plus size={14} /> Add row
+            </button>
+          </div>
+          {form.imagingTests.map((item, index) => (
+            <div className="inpatient-entry-row" key={`imaging-${index}`}>
+              <div className="form-row">
+                <div className="form-group">
+                  <label htmlFor={`inpatient-imaging-name-${index}`}>Test *</label>
+                  <select id={`inpatient-imaging-name-${index}`} required value={item.test_name} onChange={(e) => updateFormRow('imagingTests', index, 'test_name', e.target.value)}>
+                    <option value="">-- Choose an active test --</option>
+                    {imagingTests.map((test) => <option key={test.id} value={test.name}>{test.name}</option>)}
+                  </select>
+                </div>
+                {form.imagingTests.length > 1 && (
+                  <button type="button" className="btn btn-secondary btn-sm inpatient-remove-row" onClick={() => removeFormRow('imagingTests', index)} aria-label={`Remove test row ${index + 1}`}>
+                    <X size={15} />
+                  </button>
+                )}
+              </div>
+            </div>
+          ))}
+        </>
+      )
+    }
     return (
       <div className="form-group">
         <label htmlFor="doctor-note">Doctor note *</label>
@@ -751,6 +845,7 @@ export default function Inpatients({ me, listFilters }) {
       vitals: 'Record vitals',
       administration: 'Record medication given',
       labs: 'Order inpatient laboratory tests',
+      imaging: 'Order inpatient imaging tests',
       plan: 'Add medication plan',
       note: 'Add doctor note'
     }[modalType]
@@ -774,6 +869,9 @@ export default function Inpatients({ me, listFilters }) {
       ),
       labs: ['admin', 'clinician'].includes(role) && (
         <button className="btn btn-primary" onClick={() => openForm('labs')}><FlaskConical size={15} /> Order lab tests</button>
+      ),
+      imaging: ['admin', 'clinician'].includes(role) && (
+        <button className="btn btn-primary" onClick={() => openForm('imaging')}><Plus size={15} /> Order imaging tests</button>
       ),
       plan: canWriteClinical && (
         <button className="btn btn-primary" onClick={() => openForm('plan')}><Plus size={15} /> Add plan</button>
