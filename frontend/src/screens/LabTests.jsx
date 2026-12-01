@@ -22,7 +22,7 @@ export default function LabTests() {
   async function load() {
     try {
       const response = await getLabTests()
-      setTests(response.data)
+      setTests(response.data?.results || response.data || [])
     } catch (err) {
       setError(message(err))
     }

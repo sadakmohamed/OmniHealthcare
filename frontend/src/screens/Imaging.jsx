@@ -22,8 +22,8 @@ export default function Imaging() {
     setLoading(true)
     setError('')
     try {
-      const { data } = await getImagingTests()
-      setImaging(data)
+      const response = await getImagingTests()
+      setImaging(response.data?.results || response.data || [])
     } catch (err) {
       setError('Failed to fetch imaging tests')
     } finally {

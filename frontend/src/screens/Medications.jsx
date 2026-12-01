@@ -22,7 +22,7 @@ export default function Medications() {
   async function load() {
     try {
       const response = await getMedications()
-      setMedications(response.data)
+      setMedications(response.data?.results || response.data || [])
     } catch (err) {
       setError(message(err))
     }
@@ -30,7 +30,7 @@ export default function Medications() {
 
   useEffect(() => {
     getMedications()
-      .then((response) => setMedications(response.data))
+      .then((response) => setMedications(response.data?.results || response.data || []))
       .catch((err) => setError(message(err)))
   }, [])
 

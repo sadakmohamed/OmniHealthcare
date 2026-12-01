@@ -48,7 +48,7 @@ export default function ManageUsers({ me }) {
           page += 1
         }
       }
-      setUsers(usersResponse.data)
+      setUsers(usersResponse.data?.results || usersResponse.data || [])
       setPatients(allPatients)
     } catch (err) {
       setError(errorMessage(err))
