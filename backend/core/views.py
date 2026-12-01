@@ -2107,11 +2107,10 @@ class ImagingOrderViewSet(TenantViewSet):
         if status:
             qs = qs.filter(status=status)
         if self.request.user.role == "radiologist":
-            # Radiologist can see: awaiting_payment orders (which will become ordered after billing),
-            # ordered orders, and orders where bill is paid
+            # Radiologist can only see ordered and resulted statuses
+            # They see ORDERED status when bill is paid
             qs = qs.filter(
-                Q(status__in=[ImagingOrder.Status.AWAITING_PAYMENT, ImagingOrder.Status.ORDERED]) |
-                Q(bill__status="paid")
+                status__in=[ImagingOrder.Status.ORDERED, ImagingOrder.Status.RESULTED]
             )
         return qs
 
@@ -2850,6 +2849,9 @@ class PaymentViewSet(TenantViewSet):
         if bill.status == "paid":
             bill.lab_orders.filter(status=LabOrder.Status.AWAITING_PAYMENT).update(
                 status=LabOrder.Status.ORDERED
+            )
+            bill.imaging_orders.filter(status=ImagingOrder.Status.AWAITING_PAYMENT).update(
+                status=ImagingOrder.Status.ORDERED
             )
 
 
