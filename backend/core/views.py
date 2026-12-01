@@ -121,6 +121,8 @@ READ_ROLES = {
     CarePlan: {"admin", "clinician", "patient"},
     LabOrder: {"admin", "clinician", "nurse", "lab", "patient"},
     LabResult: {"admin", "clinician", "nurse", "lab", "patient"},
+    ImagingOrder: {"admin", "clinician", "nurse", "radiologist", "patient"},
+    ImagingResult: {"admin", "clinician", "nurse", "radiologist", "patient"},
     Prescription: {"admin", "clinician", "pharmacist", "patient"},
     Referral: {"admin", "clinician", "patient"},
     Ward: {"admin", "nurse", "clinician"},
