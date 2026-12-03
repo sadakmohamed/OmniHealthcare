@@ -690,30 +690,57 @@ class ImagingTestSerializer(TenantSerializer):
         return attrs
 
 
+class PatientNestedField(serializers.Field):
+    """Custom field that accepts patient ID on write and returns nested object on read"""
+
+    def to_representation(self, value):
+        """Return nested patient object on read"""
+        if value:
+            return {
+                "id": value.id,
+                "first_name": value.first_name,
+                "last_name": value.last_name,
+                "medical_record_number": value.medical_record_number,
+                "phone": value.phone,
+                "date_of_birth": str(value.date_of_birth),
+            }
+        return None
+
+    def to_internal_value(self, data):
+        """Accept patient ID on write"""
+        if isinstance(data, int):
+            from core.models import Patient
+            try:
+                return Patient.objects.get(id=data)
+            except Patient.DoesNotExist:
+                raise serializers.ValidationError("Patient not found.")
+        elif isinstance(data, dict) and 'id' in data:
+            from core.models import Patient
+            try:
+                return Patient.objects.get(id=data['id'])
+            except Patient.DoesNotExist:
+                raise serializers.ValidationError("Patient not found.")
+        raise serializers.ValidationError("Invalid patient data.")
+
+
 class ImagingOrderSerializer(TenantSerializer):
     care_type = serializers.SerializerMethodField()
-    patient_details = serializers.SerializerMethodField()
-    ordered_by = serializers.SerializerMethodField()
+    patient = PatientNestedField()
+    ordered_by = serializers.SerializerMethodField(read_only=True)
+    result = serializers.SerializerMethodField(read_only=True)
+    image_url = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = ImagingOrder
-        fields = "__all__"
-        read_only_fields = ["organization", "created_at", "updated_at", "bill"]
+        fields = ["id", "patient", "encounter", "admission", "test_name", "status", "ordered_by", "price_cents", "bill", "care_type", "result", "image_url", "created_at", "updated_at", "organization"]
+        read_only_fields = ["organization", "created_at", "updated_at", "bill", "ordered_by"]
+        extra_kwargs = {
+            'encounter': {'required': False, 'allow_null': True},
+            'admission': {'required': False, 'allow_null': True},
+        }
 
     def get_care_type(self, obj):
         return "ipd" if obj.admission_id else "opd"
-    
-    def get_patient_details(self, obj):
-        if obj.patient:
-            return {
-                "id": obj.patient.id,
-                "first_name": obj.patient.first_name,
-                "last_name": obj.patient.last_name,
-                "medical_record_number": obj.patient.medical_record_number,
-                "phone": obj.patient.phone,
-                "date_of_birth": obj.patient.date_of_birth,
-            }
-        return None
     
     def get_ordered_by(self, obj):
         if obj.ordered_by:
@@ -726,17 +753,33 @@ class ImagingOrderSerializer(TenantSerializer):
             }
         return None
 
+    def get_result(self, obj):
+        # Get the latest imaging result for this order
+        try:
+            result = ImagingResult.objects.filter(order=obj).order_by('-created_at').first()
+            if result:
+                return result.findings[:200] if result.findings else None
+        except:
+            pass
+        return None
+
+    def get_image_url(self, obj):
+        # Placeholder for future image URL support
+        return None
+
 
 class ImagingResultSerializer(TenantSerializer):
     care_type = serializers.SerializerMethodField()
     test_name = serializers.CharField(source="order.test_name", read_only=True)
     order_status = serializers.CharField(source="order.status", read_only=True)
     is_current = serializers.SerializerMethodField()
+    result = serializers.SerializerMethodField(read_only=True)
+    image_url = serializers.SerializerMethodField(read_only=True)
 
     class Meta:
         model = ImagingResult
-        fields = "__all__"
-        read_only_fields = ["organization", "created_at", "updated_at", "entered_by"]
+        fields = ["id", "order", "patient", "findings", "impression", "status", "entered_by", "amended_from", "created_at", "updated_at", "organization", "care_type", "test_name", "order_status", "is_current", "result", "image_url"]
+        read_only_fields = ["organization", "created_at", "updated_at", "entered_by", "result", "image_url", "id"]
 
     def get_care_type(self, obj):
         return "ipd" if obj.order.admission_id else "opd"
@@ -744,6 +787,14 @@ class ImagingResultSerializer(TenantSerializer):
     def get_is_current(self, obj):
         latest = obj.order.imagingresult_set.order_by("-created_at", "-pk").values_list("pk", flat=True).first()
         return latest == obj.pk
+
+    def get_result(self, obj):
+        # Return the first 200 chars of findings as result
+        return obj.findings[:200] if obj.findings else None
+
+    def get_image_url(self, obj):
+        # Placeholder for future image URL support
+        return None
 
     def validate_status(self, value):
         if value not in ("preliminary", "final"):
@@ -778,13 +829,6 @@ class ReferralSerializer(TenantSerializer):
         read_only_fields = ["organization", "created_at", "updated_at"]
 
 
-class WardSerializer(TenantSerializer):
-    class Meta:
-        model = Ward
-        fields = "__all__"
-        read_only_fields = ["organization", "created_at", "updated_at"]
-
-
 class BedSerializer(TenantSerializer):
     class Meta:
         model = Bed
@@ -800,6 +844,15 @@ class BedSerializer(TenantSerializer):
         return value
 
 
+class WardSerializer(TenantSerializer):
+    beds = BedSerializer(many=True, read_only=True)
+
+    class Meta:
+        model = Ward
+        fields = "__all__"
+        read_only_fields = ["organization", "created_at", "updated_at", "beds"]
+
+
 class BillSerializer(TenantSerializer):
     class Meta:
         model = Bill
@@ -810,7 +863,15 @@ class BillSerializer(TenantSerializer):
 class InpatientAdmissionSerializer(TenantSerializer):
     patient_name = serializers.SerializerMethodField()
     patient_mrn = serializers.CharField(source="patient.medical_record_number", read_only=True)
+    patient_date_of_birth = serializers.DateField(source="patient.date_of_birth", read_only=True)
+    patient_sex = serializers.CharField(source="patient.sex", read_only=True)
+    patient_phone = serializers.CharField(source="patient.phone", read_only=True)
+    patient_email = serializers.EmailField(source="patient.email", read_only=True)
     doctor_name = serializers.SerializerMethodField()
+    discharged_by_name = serializers.SerializerMethodField()
+    discharge_type_label = serializers.CharField(
+        source="get_discharge_type_display", read_only=True
+    )
     bed_label = serializers.CharField(source="bed.label", read_only=True)
     ward_name = serializers.CharField(source="bed.ward.name", read_only=True)
     stay_seconds = serializers.SerializerMethodField()
@@ -831,6 +892,7 @@ class InpatientAdmissionSerializer(TenantSerializer):
             "department",
             "admitted_at",
             "discharged_at",
+            "discharge_type",
             "room_rate_cents",
             "room_rate_started_at",
             "admitted_by",
@@ -849,6 +911,11 @@ class InpatientAdmissionSerializer(TenantSerializer):
             if clinician.user
             else "Dr. Consultant"
         )
+
+    def get_discharged_by_name(self, obj):
+        if not obj.discharged_by:
+            return ""
+        return obj.discharged_by.get_full_name() or obj.discharged_by.username
 
     def get_stay_seconds(self, obj):
         end = obj.discharged_at or timezone.now()

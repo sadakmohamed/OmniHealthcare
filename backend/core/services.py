@@ -79,7 +79,7 @@ def accrue_room_charges(admission, now=None):
 
 
 @transaction.atomic
-def discharge_admission(admission, actor, discharged_at=None):
+def discharge_admission(admission, actor, discharge_type, discharged_at=None):
     admission = InpatientAdmission.objects.select_for_update().get(pk=admission.pk)
     if admission.discharged_at:
         return admission
@@ -88,8 +88,11 @@ def discharge_admission(admission, actor, discharged_at=None):
     accrue_room_charges(admission, now=discharged_at)
 
     admission.discharged_at = discharged_at
+    admission.discharge_type = discharge_type
     admission.discharged_by = actor
-    admission.save(update_fields=["discharged_at", "discharged_by", "updated_at"])
+    admission.save(
+        update_fields=["discharged_at", "discharge_type", "discharged_by", "updated_at"]
+    )
 
     bed = Bed.objects.select_for_update().get(pk=admission.bed_id)
     if bed.patient_id == admission.patient_id:
@@ -103,6 +106,10 @@ def discharge_admission(admission, actor, discharged_at=None):
         action="inpatient.discharged",
         resource_type="InpatientAdmission",
         resource_id=str(admission.pk),
-        details={"patient_id": str(admission.patient_id), "bed_id": str(bed.pk)},
+        details={
+            "patient_id": str(admission.patient_id),
+            "bed_id": str(bed.pk),
+            "discharge_type": discharge_type,
+        },
     )
     return admission

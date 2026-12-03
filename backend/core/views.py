@@ -14,9 +14,15 @@ from django.core.exceptions import ValidationError as DjangoValidationError
 from django.db import IntegrityError, transaction
 from django.db.models import Q, Sum
 from django.utils import timezone
+from django.utils.dateparse import parse_date
 from rest_framework import filters, status, viewsets
 from rest_framework.decorators import action
-from rest_framework.exceptions import NotFound, PermissionDenied, ValidationError
+from rest_framework.exceptions import (
+    MethodNotAllowed,
+    NotFound,
+    PermissionDenied,
+    ValidationError,
+)
 from rest_framework.permissions import AllowAny, IsAuthenticated
 from rest_framework.response import Response
 from rest_framework.views import APIView
@@ -2145,6 +2151,8 @@ class ImagingOrderViewSet(TenantViewSet):
             if not catalog_test or not catalog_test.active:
                 raise ValidationError({"test_name": "Select an active imaging test from the catalog."})
             price = catalog_test.price_cents
+            # Determine care type based on whether this is for an inpatient admission
+            care_type = Bill.CareType.IPD if admission else Bill.CareType.OPD
             bill = Bill.objects.create(
                 organization=self.request.user.organization,
                 patient=patient,
@@ -2156,6 +2164,7 @@ class ImagingOrderViewSet(TenantViewSet):
                 }],
                 total_cents=price,
                 status="unpaid",
+                care_type=care_type,
             )
             order = serializer.save(
                 organization=self.request.user.organization,
@@ -2347,20 +2356,68 @@ class ReferralViewSet(TenantViewSet):
 class InpatientAdmissionViewSet(TenantViewSet):
     queryset = InpatientAdmission.objects.all().order_by("-admitted_at")
     serializer_class = InpatientAdmissionSerializer
-    http_method_names = ["get", "patch", "head", "options"]
+    http_method_names = ["get", "post", "patch", "head", "options"]
+
+    def create(self, request, *args, **kwargs):
+        raise MethodNotAllowed(request.method)
 
     def get_queryset(self):
         qs = super().get_queryset().select_related(
-            "patient", "bed__ward", "clinician__user"
+            "patient", "bed__ward", "clinician__user", "discharged_by"
         ).prefetch_related("room_charges")
         patient_id = self.request.query_params.get("patient")
         if patient_id:
             qs = qs.filter(patient_id=patient_id)
         admission_status = self.request.query_params.get("status")
         if admission_status == "discharged":
-            qs = qs.filter(discharged_at__isnull=False)
+            qs = qs.filter(discharged_at__isnull=False).order_by("-discharged_at")
         elif admission_status != "all":
             qs = qs.filter(discharged_at__isnull=True)
+        search = self.request.query_params.get("search", "").strip()
+        if search:
+            search_query = (
+                Q(patient__first_name__icontains=search)
+                | Q(patient__last_name__icontains=search)
+                | Q(patient__medical_record_number__icontains=search)
+                | Q(patient__phone__icontains=search)
+                | Q(patient__email__icontains=search)
+                | Q(bed__label__icontains=search)
+                | Q(bed__ward__name__icontains=search)
+                | Q(clinician__name__icontains=search)
+                | Q(diagnosis__icontains=search)
+                | Q(discharge_type__icontains=search)
+            )
+            normalized_outcome = search.lower().replace("-", "_").replace(" ", "_")
+            outcome_aliases = {
+                "recovery": InpatientAdmission.DischargeType.RECOVERED,
+                "recovered": InpatientAdmission.DischargeType.RECOVERED,
+                "death": InpatientAdmission.DischargeType.DEATH,
+                "self_discharge": InpatientAdmission.DischargeType.SELF_DISCHARGED,
+                "self_discharged": InpatientAdmission.DischargeType.SELF_DISCHARGED,
+                "transferred": InpatientAdmission.DischargeType.TRANSFERRED,
+                "transfer": InpatientAdmission.DischargeType.TRANSFERRED,
+            }
+            if normalized_outcome in outcome_aliases:
+                search_query |= Q(discharge_type=outcome_aliases[normalized_outcome])
+            qs = qs.filter(search_query)
+        date_values = {}
+        for param, lookup in (
+            ("date_from", "discharged_at__date__gte"),
+            ("date_to", "discharged_at__date__lte"),
+        ):
+            value = self.request.query_params.get(param)
+            if value:
+                date_value = parse_date(value)
+                if not date_value:
+                    raise ValidationError({param: "Use a valid date in YYYY-MM-DD format."})
+                date_values[param] = date_value
+                qs = qs.filter(**{lookup: date_value})
+        if (
+            "date_from" in date_values
+            and "date_to" in date_values
+            and date_values["date_from"] > date_values["date_to"]
+        ):
+            raise ValidationError({"date_to": "End date must be on or after the start date."})
         return qs
 
     def list(self, request, *args, **kwargs):
@@ -2385,12 +2442,18 @@ class InpatientAdmissionViewSet(TenantViewSet):
     def discharge(self, request, pk=None):
         if request.user.role not in ("nurse", "clinician", "admin"):
             raise PermissionDenied("Only clinical staff may discharge an inpatient.")
+        discharge_type = request.data.get("discharge_type")
+        allowed_types = InpatientAdmission.DischargeType.values
+        if discharge_type not in allowed_types:
+            raise ValidationError(
+                {"discharge_type": "Select a valid discharge outcome."}
+            )
         admission = self.get_object()
         if request.user.role == "clinician" and not clinician_can_document_admission(
             request.user, admission
         ):
             raise PermissionDenied("You can only discharge your assigned patients.")
-        admission = discharge_admission(admission, request.user)
+        admission = discharge_admission(admission, request.user, discharge_type)
         return Response(self.get_serializer(admission).data)
 
 
@@ -2694,11 +2757,16 @@ class BedViewSet(TenantViewSet):
                 bed=bed, discharged_at__isnull=True
             ).first()
             if admission:
+                discharge_type = request.data.get("discharge_type")
+                if discharge_type not in InpatientAdmission.DischargeType.values:
+                    raise ValidationError(
+                        {"discharge_type": "Select a valid discharge outcome."}
+                    )
                 if request.user.role == "clinician" and not clinician_can_document_admission(
                     request.user, admission
                 ):
                     raise PermissionDenied("You can only discharge your assigned patients.")
-                discharge_admission(admission, request.user)
+                discharge_admission(admission, request.user, discharge_type)
                 bed.refresh_from_db()
             else:
                 bed.patient = None

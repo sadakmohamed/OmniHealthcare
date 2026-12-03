@@ -1,6 +1,7 @@
-import React, { useState, useEffect } from 'react'
+﻿import React, { useState, useEffect } from 'react'
 import {
   BedDouble,
+  ClipboardCheck,
   UserPlus,
   UserMinus,
   CheckCircle,
@@ -26,13 +27,23 @@ import {
   getPatients,
   getClinicians,
   updateBed,
-  setBedActive
+  setBedActive,
+  getAllPages,
+  getInpatientAdmissions
 } from '../api'
+
+const DISCHARGE_TYPES = [
+  { value: 'recovered', label: 'Recovery' },
+  { value: 'death', label: 'Death' },
+  { value: 'self_discharged', label: 'Self-discharge' },
+  { value: 'transferred', label: 'Transferred' }
+]
 
 export default function WardBoard({ me }) {
   const [wards, setWards] = useState([])
   const [beds, setBeds] = useState([])
   const [patients, setPatients] = useState([])
+  const [admissions, setAdmissions] = useState([])
   const [clinicians, setClinicians] = useState([])
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState('')
@@ -43,6 +54,8 @@ export default function WardBoard({ me }) {
   const [selectedBed, setSelectedBed] = useState(null)
   const [selectedPatientId, setSelectedPatientId] = useState('')
   const [selectedClinicianId, setSelectedClinicianId] = useState('')
+  const [dischargeBedSelection, setDischargeBedSelection] = useState(null)
+  const [dischargeOutcome, setDischargeOutcome] = useState('')
   const [submitting, setSubmitting] = useState(false)
   const [rateBed, setRateBed] = useState(null)
   const [rateAmount, setRateAmount] = useState('')
@@ -59,16 +72,18 @@ export default function WardBoard({ me }) {
     setLoading(true)
     setError('')
     try {
-      const [wRes, bRes, pRes, cRes] = await Promise.all([
+      const [wRes, bRes, patientRecords, admissionRecords, cRes] = await Promise.all([
         getWards(),
         getBeds(),
-        getPatients().catch(() => ({ data: [] })),
+        getAllPages(getPatients).catch(() => []),
+        getAllPages(getInpatientAdmissions),
         getClinicians().catch(() => ({ data: [] }))
       ])
 
       setWards(wRes.data?.results || wRes.data || [])
       setBeds(bRes.data?.results || bRes.data || [])
-      setPatients(pRes.data?.results || pRes.data || [])
+      setPatients(patientRecords)
+      setAdmissions(admissionRecords)
       setClinicians(cRes.data?.results || cRes.data || [])
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to load ward board.')
@@ -128,15 +143,26 @@ export default function WardBoard({ me }) {
     }
   }
 
-  async function handleDischarge(bed) {
-    if (!window.confirm(`Discharge patient from Bed ${bed.label} and mark as available?`)) return
+  function handleDischarge(bed) {
+    setDischargeBedSelection(bed)
+    setDischargeOutcome('')
+    setError('')
+  }
+
+  async function handleDischargeSubmit(event) {
+    event.preventDefault()
+    if (!dischargeBedSelection || !dischargeOutcome) return
+    setSubmitting(true)
     setError('')
     try {
-      await dischargeBed(bed.id)
-      setSuccess(`Patient discharged from Bed ${bed.label}. Bed is now available.`)
-      loadData()
+      await dischargeBed(dischargeBedSelection.id, dischargeOutcome)
+      setSuccess(`Patient discharged from Bed ${dischargeBedSelection.label}. Bed is now available.`)
+      setDischargeBedSelection(null)
+      await loadData()
     } catch (err) {
       setError(err.response?.data?.detail || 'Failed to discharge bed.')
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -228,6 +254,14 @@ export default function WardBoard({ me }) {
   const role = me?.role || 'admin'
   const canManage = ['nurse', 'clinician', 'admin'].includes(role)
   const canSetRoomRate = role === 'admin'
+  const dischargePatient = dischargeBedSelection
+    ? patients.find((item) => String(item.id) === String(dischargeBedSelection.patient))
+    : null
+  const dischargeAdmission = dischargeBedSelection
+    ? admissions.find(
+        (item) => String(item.bed) === String(dischargeBedSelection.id)
+      )
+    : null
 
   return (
     <div className="ward-screen">
@@ -433,6 +467,107 @@ export default function WardBoard({ me }) {
       )}
 
       {/* Assign Patient Modal */}
+      {dischargeBedSelection && (
+        <div
+          className="modal-overlay"
+          onClick={() => !submitting && setDischargeBedSelection(null)}
+        >
+          <section
+            className="modal discharge-confirm-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="ward-discharge-dialog-title"
+            onClick={(event) => event.stopPropagation()}
+          >
+            <div className="discharge-confirm-header">
+              <span><ClipboardCheck size={21} /></span>
+              <div>
+                <h2 id="ward-discharge-dialog-title">Discharge patient</h2>
+                <p>Verify the patient assigned to this bed before continuing.</p>
+              </div>
+              <button
+                type="button"
+                className="modal-close"
+                onClick={() => setDischargeBedSelection(null)}
+                disabled={submitting}
+                aria-label="Close discharge dialog"
+              >
+                <X size={19} />
+              </button>
+            </div>
+            <form onSubmit={handleDischargeSubmit}>
+              <div className="discharge-confirm-body">
+                <div className="discharge-patient-card">
+                  <div className="discharge-patient-avatar" aria-hidden="true">
+                    {dischargePatient?.first_name?.charAt(0)?.toUpperCase() || 'P'}
+                  </div>
+                  <div className="discharge-patient-identity">
+                    <strong>
+                      {dischargePatient
+                        ? `${dischargePatient.first_name} ${dischargePatient.last_name}`.trim()
+                        : 'Patient details unavailable'}
+                    </strong>
+                    <span>{dischargePatient?.medical_record_number || 'Medical record number not available'}</span>
+                  </div>
+                  <span className="badge badge-occupied">Inpatient</span>
+                  <dl className="discharge-patient-details">
+                    <div>
+                      <dt>Ward / bed</dt>
+                      <dd>{wards.find((ward) => String(ward.id) === String(dischargeBedSelection.ward))?.name || 'Ward'} / {dischargeBedSelection.label}</dd>
+                    </div>
+                    <div><dt>Admitted</dt><dd>{dischargeAdmission?.admitted_at ? new Date(dischargeAdmission.admitted_at).toLocaleString() : 'Not available'}</dd></div>
+                    <div><dt>Attending clinician</dt><dd>{dischargeAdmission?.doctor_name || 'Not assigned'}</dd></div>
+                    <div><dt>Patient sex</dt><dd>{dischargePatient?.sex || 'Not recorded'}</dd></div>
+                    <div>
+                      <dt>Date of birth</dt>
+                      <dd>{dischargePatient?.date_of_birth ? new Date(`${dischargePatient.date_of_birth}T00:00:00`).toLocaleDateString() : 'Not recorded'}</dd>
+                    </div>
+                    <div><dt>Contact</dt><dd>{dischargePatient?.phone || 'Not recorded'}</dd></div>
+                    <div className="discharge-detail-wide"><dt>Diagnosis</dt><dd>{dischargeAdmission?.diagnosis || 'No diagnosis recorded'}</dd></div>
+                  </dl>
+                </div>
+                <div className="form-group discharge-type-group">
+                  <label htmlFor="ward-discharge-type">
+                    Discharge outcome <span aria-hidden="true">*</span>
+                  </label>
+                  <select
+                    id="ward-discharge-type"
+                    required
+                    value={dischargeOutcome}
+                    onChange={(event) => setDischargeOutcome(event.target.value)}
+                  >
+                    <option value="" disabled>Select the discharge outcome</option>
+                    {DISCHARGE_TYPES.map((item) => (
+                      <option key={item.value} value={item.value}>{item.label}</option>
+                    ))}
+                  </select>
+                  <small>The outcome will be stored with the inpatient discharge record.</small>
+                </div>
+                {error && <div className="alert alert-error" role="alert">{error}</div>}
+              </div>
+              <div className="discharge-confirm-actions">
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setDischargeBedSelection(null)}
+                  disabled={submitting}
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="btn btn-danger"
+                  disabled={submitting || !dischargeOutcome}
+                >
+                  <ClipboardCheck size={15} />
+                  {submitting ? 'Discharging...' : 'Confirm discharge'}
+                </button>
+              </div>
+            </form>
+          </section>
+        </div>
+      )}
+
       {showAssignModal && selectedBed && (
         <div className="modal-overlay" onClick={() => setShowAssignModal(false)}>
           <div className="modal" onClick={(e) => e.stopPropagation()}>
@@ -553,7 +688,7 @@ export default function WardBoard({ me }) {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="panel-header">
               <h3>Create ward</h3>
-              <button type="button" className="modal-close" onClick={() => setShowWardModal(false)} aria-label="Close">×</button>
+              <button type="button" className="modal-close" onClick={() => setShowWardModal(false)} aria-label="Close">Ã—</button>
             </div>
             <form className="panel-body" onSubmit={handleCreateWard}>
               <div className="form-group">
@@ -578,7 +713,7 @@ export default function WardBoard({ me }) {
           <div className="modal" onClick={(e) => e.stopPropagation()}>
             <div className="panel-header">
               <h3>Add bed</h3>
-              <button type="button" className="modal-close" onClick={() => setShowBedModal(false)} aria-label="Close">×</button>
+              <button type="button" className="modal-close" onClick={() => setShowBedModal(false)} aria-label="Close">Ã—</button>
             </div>
             <form className="panel-body" onSubmit={handleCreateBed}>
               <div className="form-group">

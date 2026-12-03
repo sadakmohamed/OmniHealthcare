@@ -236,6 +236,7 @@ export const updateReferral = (id, data) => api.patch(`/referrals/${id}/`, data)
 // ─── Wards & Beds ────────────────────────────────────────────────────────────
 export const getWards = (params) => api.get('/wards/', { params })
 export const createWard = (data) => api.post('/wards/', data)
+export const updateWard = (id, data) => api.patch(`/wards/${id}/`, data)
 export const deleteWard = (id) => api.delete(`/wards/${id}/`)
 export const getBeds = (params) => api.get('/beds/', { params })
 export const createBed = (data) => api.post('/beds/', data)
@@ -244,13 +245,14 @@ export const updateBed = (id, data) => api.patch(`/beds/${id}/`, data)
 export const setBedActive = (id, active) => api.post(`/beds/${id}/set-active/`, { active })
 export const assignBed = (id, patientId, clinicianId) =>
   api.post(`/beds/${id}/assign/`, { patient: patientId, clinician: clinicianId })
-export const dischargeBed = (id) => api.post(`/beds/${id}/assign/`, { patient: null })
+export const dischargeBed = (id, dischargeType) =>
+  api.post(`/beds/${id}/assign/`, { patient: null, discharge_type: dischargeType })
 export const getInpatientAdmissions = (params) =>
   api.get('/inpatient-admissions/', { params })
 export const updateInpatientAdmission = (id, data) =>
   api.patch(`/inpatient-admissions/${id}/`, data)
-export const dischargeInpatientAdmission = (id) =>
-  api.post(`/inpatient-admissions/${id}/discharge/`)
+export const dischargeInpatientAdmission = (id, dischargeType) =>
+  api.post(`/inpatient-admissions/${id}/discharge/`, { discharge_type: dischargeType })
 export const getInpatientMedicationPlans = (params) =>
   api.get('/inpatient-medication-plans/', { params })
 export const createInpatientMedicationPlan = (data) =>

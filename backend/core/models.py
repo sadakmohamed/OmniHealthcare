@@ -463,6 +463,12 @@ class Bill(TenantModel):
 
 
 class InpatientAdmission(TenantModel):
+    class DischargeType(models.TextChoices):
+        RECOVERED = "recovered", "Recovery"
+        DEATH = "death", "Death"
+        SELF_DISCHARGED = "self_discharged", "Self-discharge"
+        TRANSFERRED = "transferred", "Transferred"
+
     patient = models.ForeignKey(
         Patient, on_delete=models.PROTECT, related_name="inpatient_admissions"
     )
@@ -476,6 +482,9 @@ class InpatientAdmission(TenantModel):
     department = models.CharField(max_length=100, blank=True)
     admitted_at = models.DateTimeField(default=timezone.now)
     discharged_at = models.DateTimeField(null=True, blank=True)
+    discharge_type = models.CharField(
+        max_length=20, choices=DischargeType.choices, blank=True, default=""
+    )
     diagnosis = models.TextField(blank=True)
     history_of_present_illness = models.TextField(blank=True)
     past_medical_history = models.TextField(blank=True)

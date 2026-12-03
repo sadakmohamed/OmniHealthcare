@@ -97,6 +97,52 @@ export default function App() {
   }, [currentScreen])
 
   useEffect(() => {
+    // Map URL paths to screen names
+    const pathMap = {
+      '/': 'dashboard',
+      '/dashboard': 'dashboard',
+      '/opd': 'opd',
+      '/appointments': 'appointments',
+      '/patients': 'patients',
+      '/triage': 'triage',
+      '/encounters': 'encounters',
+      '/messages': 'messages',
+      '/laboratory': 'laboratory',
+      '/imaging-queue': 'imaging-queue',
+      '/pharmacy': 'pharmacy',
+      '/referrals': 'referrals',
+      '/inpatients': 'inpatients',
+      '/wards': 'wards',
+      '/billing': 'billing',
+      '/follow-ups': 'follow-ups',
+      '/patient-portal': 'patient-portal',
+      '/virtual': 'virtual',
+      '/audit': 'audit',
+      '/administrator': 'admin',
+      '/admin': 'admin',
+      '/consultants': 'admin',
+      '/messages': 'messages'
+    }
+
+    const path = window.location.pathname
+    const screen = pathMap[path] || 'dashboard'
+
+    if (screen !== currentScreen) {
+      navigateTo(screen)
+    }
+
+    // Listen for browser back/forward navigation
+    const handlePopState = () => {
+      const newPath = window.location.pathname
+      const newScreen = pathMap[newPath] || 'dashboard'
+      setCurrentScreen(newScreen)
+    }
+
+    window.addEventListener('popstate', handlePopState)
+    return () => window.removeEventListener('popstate', handlePopState)
+  }, [])
+
+  useEffect(() => {
     if (token) {
       getMe()
         .then((res) => {
@@ -138,6 +184,32 @@ export default function App() {
       date: localStorage.getItem(`oh_list_date_${screen}`) || ''
     })
     setSelectedConsultationPatient(null)
+
+    // Update the URL to match the screen
+    const screenToPath = {
+      'dashboard': '/',
+      'opd': '/opd',
+      'appointments': '/appointments',
+      'patients': '/patients',
+      'triage': '/triage',
+      'encounters': '/encounters',
+      'messages': '/messages',
+      'laboratory': '/laboratory',
+      'imaging-queue': '/imaging-queue',
+      'pharmacy': '/pharmacy',
+      'referrals': '/referrals',
+      'inpatients': '/inpatients',
+      'wards': '/wards',
+      'billing': '/billing',
+      'follow-ups': '/follow-ups',
+      'patient-portal': '/patient-portal',
+      'virtual': '/virtual',
+      'audit': '/audit',
+      'admin': '/administrator'
+    }
+
+    const path = screenToPath[screen] || '/'
+    window.history.pushState({ screen }, '', path)
   }
 
   function applyListFilters(filters) {
@@ -180,6 +252,7 @@ export default function App() {
     { id: 'lab-tests', label: 'Lab Tests', icon: HeartPulse },
     { id: 'imaging', label: 'Imaging Tests', icon: HeartPulse },
     { id: 'medications', label: 'Medications', icon: Pill },
+    { id: 'beds-wards', label: 'Beds & Wards', icon: BedDouble },
     { id: 'audit', label: 'Audit History', icon: ShieldCheck }
   ]
 
@@ -309,7 +382,7 @@ export default function App() {
                 })}
               </div>
               
-              <div className="admin-content">
+              <div className={`admin-content${adminTab === 'beds-wards' ? ' admin-content-ward-board' : ''}`}>
                 {adminTab === 'consultants' && <Consultants me={me} listFilters={filters} />}
                 {adminTab === 'users' && <ManageUsers me={me} />}
                 {adminTab === 'profile' && me && <Profile me={me} onUpdate={(user) => {
@@ -322,6 +395,7 @@ export default function App() {
                 {adminTab === 'lab-tests' && <LabTests />}
                 {adminTab === 'imaging' && <Imaging />}
                 {adminTab === 'medications' && <Medications />}
+                {adminTab === 'beds-wards' && <WardBoard me={me} />}
                 {adminTab === 'audit' && <AuditHistory me={me} listFilters={filters} />}
               </div>
             </div>

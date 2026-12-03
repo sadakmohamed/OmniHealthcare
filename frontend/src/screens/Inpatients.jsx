@@ -1,6 +1,8 @@
-import React, { useCallback, useEffect, useState } from 'react'
+﻿import React, { useCallback, useEffect, useState } from 'react'
 import {
   ArrowLeft,
+  CalendarDays,
+  ClipboardCheck,
   ClipboardList,
   FileText,
   FlaskConical,
@@ -23,6 +25,7 @@ import {
   getInpatientMedicationAdministrations,
   getInpatientMedicationPlans,
   getInpatientAdmissions,
+  getAllPages,
   getLabOrders,
   getLabResults,
   getLabTests,
@@ -51,7 +54,7 @@ function listFromResponse(response) {
 }
 
 function formatDateTime(value) {
-  return value ? new Date(value).toLocaleString() : '—'
+  return value ? new Date(value).toLocaleString() : 'â€”'
 }
 
 function formatDuration(seconds) {
@@ -74,11 +77,28 @@ function localDateTimeValue() {
   return now.toISOString().slice(0, 16)
 }
 
+const DISCHARGE_TYPES = [
+  { value: 'recovered', label: 'Recovery' },
+  { value: 'death', label: 'Death' },
+  { value: 'self_discharged', label: 'Self-discharge' },
+  { value: 'transferred', label: 'Transferred' }
+]
+
 export default function Inpatients({ me, listFilters }) {
   const [admissions, setAdmissions] = useState([])
   const [labTests, setLabTests] = useState([])
   const [imagingTests, setImagingTests] = useState([])
   const [selectedAdmission, setSelectedAdmission] = useState(null)
+  const [dischargeModalOpen, setDischargeModalOpen] = useState(false)
+  const [dischargeType, setDischargeType] = useState('')
+  const [showDischargeSchedule, setShowDischargeSchedule] = useState(false)
+  const [dischargeRecords, setDischargeRecords] = useState([])
+  const [dischargeSearch, setDischargeSearch] = useState('')
+  const [dischargeDateFrom, setDischargeDateFrom] = useState('')
+  const [dischargeDateTo, setDischargeDateTo] = useState('')
+  const [dischargeScheduleLoading, setDischargeScheduleLoading] = useState(false)
+  const [dischargeScheduleError, setDischargeScheduleError] = useState('')
+  const [dischargeScheduleRefreshKey, setDischargeScheduleRefreshKey] = useState(0)
   const [records, setRecords] = useState({
     histories: [],
     vitals: [],
@@ -147,6 +167,42 @@ export default function Inpatients({ me, listFilters }) {
       clearInterval(refresh)
     }
   }, [refreshAdmissions])
+
+  useEffect(() => {
+    if (!showDischargeSchedule) return undefined
+    let active = true
+    const timer = window.setTimeout(async () => {
+      setDischargeScheduleLoading(true)
+      setDischargeScheduleError('')
+      try {
+        const records = await getAllPages(getInpatientAdmissions, {
+          status: 'discharged',
+          search: dischargeSearch.trim(),
+          date_from: dischargeDateFrom,
+          date_to: dischargeDateTo
+        })
+        if (active) setDischargeRecords(records)
+      } catch (err) {
+        if (active) {
+          setDischargeScheduleError(
+            err.response?.data?.detail || 'Unable to load the discharge schedule.'
+          )
+        }
+      } finally {
+        if (active) setDischargeScheduleLoading(false)
+      }
+    }, 250)
+    return () => {
+      active = false
+      window.clearTimeout(timer)
+    }
+  }, [
+    showDischargeSchedule,
+    dischargeSearch,
+    dischargeDateFrom,
+    dischargeDateTo,
+    dischargeScheduleRefreshKey
+  ])
 
   const selectedAdmissionId = selectedAdmission?.id
   const selectedAdmissionPatient = selectedAdmission?.patient
@@ -397,18 +453,29 @@ export default function Inpatients({ me, listFilters }) {
     }
   }
 
-  async function handleDischarge() {
+  function openDischargeModal() {
     if (!selectedAdmission) return
-    const patientName = `${selectedAdmission.patient_name}`
-    if (!window.confirm(`Discharge ${patientName} from ${selectedAdmission.bed_label}?`)) return
+    setDischargeType('')
+    setError('')
+    setDischargeModalOpen(true)
+  }
+
+  async function handleDischarge(event) {
+    event.preventDefault()
+    if (!selectedAdmission || !dischargeType) return
+    const patientName = selectedAdmission.patient_name
+    setSubmitting(true)
     setError('')
     try {
-      await dischargeInpatientAdmission(selectedAdmission.id)
+      await dischargeInpatientAdmission(selectedAdmission.id, dischargeType)
+      setDischargeModalOpen(false)
       setSelectedAdmission(null)
       setSuccess(`${patientName} discharged.`)
       await refreshAdmissions()
     } catch (err) {
       setError(err.response?.data?.detail || 'Unable to discharge this patient.')
+    } finally {
+      setSubmitting(false)
     }
   }
 
@@ -440,12 +507,218 @@ export default function Inpatients({ me, listFilters }) {
     ].join(' ').toLowerCase()
     return value.includes(search.toLowerCase())
   })
+  const dischargeOutcomeCount = (outcome) =>
+    dischargeRecords.filter((record) => record.discharge_type === outcome).length
+  const dischargeScheduleSummary = {
+    total: dischargeRecords.length,
+    recovered: dischargeOutcomeCount('recovered'),
+    transferred: dischargeOutcomeCount('transferred'),
+    deathOrSelfDischarged:
+      dischargeOutcomeCount('death') + dischargeOutcomeCount('self_discharged')
+  }
 
   function handleRowKeyDown(event, admission) {
     if (event.key === 'Enter' || event.key === ' ') {
       event.preventDefault()
       loadDetails(admission)
     }
+  }
+
+  if (showDischargeSchedule) {
+    return (
+      <div className="inpatient-screen discharge-schedule-screen">
+        <div className="page-heading">
+          <div>
+            <span className="eyebrow">Inpatient records</span>
+            <h1>Discharge schedule</h1>
+            <p>Search and review patients discharged from inpatient care.</p>
+          </div>
+          <div className="page-actions">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => setDischargeScheduleRefreshKey((key) => key + 1)}
+              disabled={dischargeScheduleLoading}
+            >
+              <RefreshCw size={15} className={dischargeScheduleLoading ? 'spin' : ''} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => setShowDischargeSchedule(false)}
+            >
+              <ArrowLeft size={15} /> Inpatients
+            </button>
+          </div>
+        </div>
+
+        <div className="discharge-stat-grid">
+          <div className="discharge-stat-card">
+            <span className="discharge-stat-icon"><ClipboardCheck size={19} /></span>
+            <div><small>Matching discharges</small><strong>{dischargeScheduleSummary.total}</strong></div>
+          </div>
+          <div className="discharge-stat-card">
+            <span className="discharge-stat-icon recovered"><HeartPulse size={19} /></span>
+            <div><small>Recovery</small><strong>{dischargeScheduleSummary.recovered}</strong></div>
+          </div>
+          <div className="discharge-stat-card">
+            <span className="discharge-stat-icon transferred"><ArrowLeft size={19} /></span>
+            <div><small>Transferred</small><strong>{dischargeScheduleSummary.transferred}</strong></div>
+          </div>
+          <div className="discharge-stat-card">
+            <span className="discharge-stat-icon other"><FileText size={19} /></span>
+            <div><small>Death / self-discharge</small><strong>{dischargeScheduleSummary.deathOrSelfDischarged}</strong></div>
+          </div>
+        </div>
+
+        <section className="panel discharge-filter-panel" aria-label="Filter discharge schedule">
+          <div className="discharge-filter-heading">
+            <div>
+              <h2>Find a discharge record</h2>
+              <p>Search patient and admission details, or narrow by discharge date.</p>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary btn-sm"
+              onClick={() => {
+                setDischargeSearch('')
+                setDischargeDateFrom('')
+                setDischargeDateTo('')
+              }}
+              disabled={!dischargeSearch && !dischargeDateFrom && !dischargeDateTo}
+            >
+              Clear filters
+            </button>
+          </div>
+          <div className="discharge-filters">
+            <label className="discharge-search-field">
+              <span>Search records</span>
+              <span className="discharge-input-wrap">
+                <Search size={16} />
+                <input
+                  type="search"
+                  placeholder="Name, MRN, phone, ward, doctor..."
+                  value={dischargeSearch}
+                  onChange={(event) => setDischargeSearch(event.target.value)}
+                />
+              </span>
+            </label>
+            <label>
+              <span>Discharged from</span>
+              <input
+                type="date"
+                value={dischargeDateFrom}
+                onChange={(event) => setDischargeDateFrom(event.target.value)}
+              />
+            </label>
+            <label>
+              <span>Discharged to</span>
+              <input
+                type="date"
+                value={dischargeDateTo}
+                min={dischargeDateFrom || undefined}
+                onChange={(event) => setDischargeDateTo(event.target.value)}
+              />
+            </label>
+          </div>
+        </section>
+
+        {dischargeScheduleError && (
+          <div className="alert alert-error" role="alert">{dischargeScheduleError}</div>
+        )}
+
+        <section className="panel discharge-table-panel">
+          <div className="discharge-table-heading">
+            <div>
+              <h2>Discharged patients</h2>
+              <p>
+                {dischargeScheduleLoading
+                  ? 'Updating records...'
+                  : `${dischargeRecords.length} record${dischargeRecords.length === 1 ? '' : 's'}`}
+              </p>
+            </div>
+            <CalendarDays size={20} aria-hidden="true" />
+          </div>
+          <div className="table-wrap">
+            {dischargeScheduleLoading && !dischargeRecords.length ? (
+              <div className="inpatient-empty">Loading discharge records...</div>
+            ) : !dischargeRecords.length ? (
+              <div className="inpatient-empty discharge-empty">
+                <ClipboardCheck size={26} />
+                <strong>No discharge records found</strong>
+                <span>Completed discharges will appear here. Try changing your search or date range.</span>
+              </div>
+            ) : (
+              <table className="data-table discharge-table">
+                <thead>
+                  <tr>
+                    <th>Patient</th>
+                    <th>Patient details</th>
+                    <th>Admitted</th>
+                    <th>Discharged</th>
+                    <th>Ward / bed</th>
+                    <th>Attending clinician</th>
+                    <th>Diagnosis</th>
+                    <th>Outcome</th>
+                    <th>Stay</th>
+                    <th>Discharged by</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {dischargeRecords.map((record) => {
+                    const outcome = DISCHARGE_TYPES.find(
+                      (item) => item.value === record.discharge_type
+                    )
+                    const staySeconds = record.discharged_at
+                      ? Math.max(
+                          0,
+                          Math.floor(
+                            (new Date(record.discharged_at).getTime() -
+                              new Date(record.admitted_at).getTime()) / 1000
+                          )
+                        )
+                      : 0
+                    return (
+                      <tr key={record.id}>
+                        <td>
+                          <strong>{record.patient_name}</strong>
+                          <small className="discharge-cell-subtext">{record.patient_mrn || 'No MRN'}</small>
+                        </td>
+                        <td>
+                          <strong>{record.patient_sex || 'Not recorded'}</strong>
+                          <small className="discharge-cell-subtext">
+                            {record.patient_date_of_birth
+                              ? new Date(`${record.patient_date_of_birth}T00:00:00`).toLocaleDateString()
+                              : 'Date of birth not recorded'}
+                          </small>
+                          <small className="discharge-cell-subtext">{record.patient_phone || 'No phone recorded'}</small>
+                          {record.patient_email && (
+                            <small className="discharge-cell-subtext">{record.patient_email}</small>
+                          )}
+                        </td>
+                        <td>{formatDateTime(record.admitted_at)}</td>
+                        <td>{formatDateTime(record.discharged_at)}</td>
+                        <td>{record.ward_name || record.department || '-'} / {record.bed_label || '-'}</td>
+                        <td>{record.doctor_name || 'Not assigned'}</td>
+                        <td className="discharge-diagnosis-cell">{record.diagnosis || 'Not recorded'}</td>
+                        <td>
+                          <span className={`discharge-outcome ${record.discharge_type || 'unknown'}`}>
+                            {outcome?.label || 'Not recorded'}
+                          </span>
+                        </td>
+                        <td>{formatDuration(staySeconds)}</td>
+                        <td>{record.discharged_by_name || 'Not recorded'}</td>
+                      </tr>
+                    )
+                  })}
+                </tbody>
+              </table>
+            )}
+          </div>
+        </section>
+      </div>
+    )
   }
 
   function renderTable(headers, rows, emptyMessage) {
@@ -496,17 +769,17 @@ export default function Inpatients({ me, listFilters }) {
 
     if (activeTab === 'vitals') {
       return renderTable(
-        ['Date & time', 'Temperature', 'Blood pressure', 'Heart rate', 'Resp. rate', 'SpO₂', 'Weight', 'Height'],
+        ['Date & time', 'Temperature', 'Blood pressure', 'Heart rate', 'Resp. rate', 'SpOâ‚‚', 'Weight', 'Height'],
         records.vitals.map((vital) => (
           <tr key={vital.id}>
             <td>{formatDateTime(vital.created_at)}</td>
-            <td>{vital.temperature_c ? `${vital.temperature_c} °C` : '—'}</td>
-            <td>{vital.systolic && vital.diastolic ? `${vital.systolic}/${vital.diastolic}` : '—'}</td>
-            <td>{vital.heart_rate ? `${vital.heart_rate} bpm` : '—'}</td>
-            <td>{vital.respiratory_rate || '—'}</td>
-            <td>{vital.oxygen_saturation ? `${vital.oxygen_saturation}%` : '—'}</td>
-            <td>{vital.weight_kg ? `${vital.weight_kg} kg` : '—'}</td>
-            <td>{vital.height_cm ? `${vital.height_cm} cm` : '—'}</td>
+            <td>{vital.temperature_c ? `${vital.temperature_c} Â°C` : 'â€”'}</td>
+            <td>{vital.systolic && vital.diastolic ? `${vital.systolic}/${vital.diastolic}` : 'â€”'}</td>
+            <td>{vital.heart_rate ? `${vital.heart_rate} bpm` : 'â€”'}</td>
+            <td>{vital.respiratory_rate || 'â€”'}</td>
+            <td>{vital.oxygen_saturation ? `${vital.oxygen_saturation}%` : 'â€”'}</td>
+            <td>{vital.weight_kg ? `${vital.weight_kg} kg` : 'â€”'}</td>
+            <td>{vital.height_cm ? `${vital.height_cm} cm` : 'â€”'}</td>
           </tr>
         )),
         'No vital signs recorded.'
@@ -522,7 +795,7 @@ export default function Inpatients({ me, listFilters }) {
             <td>{item.medication}</td>
             <td>{item.dosage}</td>
             <td>{item.administered_by_name}</td>
-            <td>{item.notes || '—'}</td>
+            <td>{item.notes || 'â€”'}</td>
           </tr>
         )),
         'No medication administrations recorded.'
@@ -538,8 +811,8 @@ export default function Inpatients({ me, listFilters }) {
               <td>{formatDateTime(order.created_at)}</td>
               <td>{order.test_name}</td>
               <td><span className={`badge badge-${order.status}`}>{order.status.replaceAll('_', ' ')}</span></td>
-              <td>—</td>
-              <td>—</td>
+              <td>â€”</td>
+              <td>â€”</td>
             </tr>
           )]
         }
@@ -549,7 +822,7 @@ export default function Inpatients({ me, listFilters }) {
             <td>{order.test_name}</td>
             <td><span className={`badge badge-${result.status}`}>{result.is_current ? result.status : 'Superseded'}</span></td>
             <td>{result.result}</td>
-            <td>{result.reference_range || '—'}</td>
+            <td>{result.reference_range || 'â€”'}</td>
           </tr>
         ))
       })
@@ -569,8 +842,8 @@ export default function Inpatients({ me, listFilters }) {
               <td>{formatDateTime(order.created_at)}</td>
               <td>{order.test_name}</td>
               <td><span className={`badge badge-${order.status}`}>{order.status.replaceAll('_', ' ')}</span></td>
-              <td>—</td>
-              <td>—</td>
+              <td>â€”</td>
+              <td>â€”</td>
             </tr>
           )]
         }
@@ -579,8 +852,8 @@ export default function Inpatients({ me, listFilters }) {
             <td>{formatDateTime(result.created_at)}</td>
             <td>{order.test_name}</td>
             <td><span className={`badge badge-${result.status}`}>{result.is_current ? result.status : 'Superseded'}</span></td>
-            <td>{result.findings || '—'}</td>
-            <td>{result.impression || '—'}</td>
+            <td>{result.findings || 'â€”'}</td>
+            <td>{result.impression || 'â€”'}</td>
           </tr>
         ))
       })
@@ -599,7 +872,7 @@ export default function Inpatients({ me, listFilters }) {
             <td>{formatDateTime(plan.created_at)}</td>
             <td>{plan.medication}</td>
             <td>{plan.dosage}</td>
-            <td>{plan.frequency || '—'}</td>
+            <td>{plan.frequency || 'â€”'}</td>
             <td><span className={`badge badge-${plan.status}`}>{plan.status}</span></td>
             <td>{plan.prescribed_by_name}</td>
             <td>
@@ -666,7 +939,7 @@ export default function Inpatients({ me, listFilters }) {
     }
     if (modalType === 'vitals') {
       const fields = [
-        ['temperature_c', 'Temperature (°C)', '0.1'],
+        ['temperature_c', 'Temperature (Â°C)', '0.1'],
         ['systolic', 'Systolic pressure', '1'],
         ['diastolic', 'Diastolic pressure', '1'],
         ['heart_rate', 'Heart rate (bpm)', '1'],
@@ -706,7 +979,7 @@ export default function Inpatients({ me, listFilters }) {
             >
               <option value="">Select a plan or enter medication below</option>
               {records.plans.filter((plan) => plan.status === 'continue').map((plan) => (
-                <option key={plan.id} value={plan.id}>{plan.medication} — {plan.dosage}</option>
+                <option key={plan.id} value={plan.id}>{plan.medication} â€” {plan.dosage}</option>
               ))}
             </select>
           </div>
@@ -889,7 +1162,7 @@ export default function Inpatients({ me, listFilters }) {
               <ArrowLeft size={15} /> Inpatients
             </button>
             <h1>{selectedAdmission.patient_name}</h1>
-            <p>{selectedAdmission.patient_mrn} · {selectedAdmission.bed_label} · {selectedAdmission.ward_name}</p>
+            <p>{selectedAdmission.patient_mrn} Â· {selectedAdmission.bed_label} Â· {selectedAdmission.ward_name}</p>
           </div>
           <div className="page-actions">
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => loadDetails(selectedAdmission)} disabled={loadingDetails}>
@@ -901,7 +1174,7 @@ export default function Inpatients({ me, listFilters }) {
               </button>
             )}
             {canDischarge && (
-              <button className="btn btn-danger" onClick={handleDischarge}>Discharge</button>
+              <button className="btn btn-danger" onClick={openDischargeModal}>Discharge</button>
             )}
           </div>
         </div>
@@ -912,7 +1185,7 @@ export default function Inpatients({ me, listFilters }) {
         <div className="inpatient-summary">
           <div><small>Admitted</small><strong>{formatDateTime(selectedAdmission.admitted_at)}</strong></div>
           <div><small>Doctor</small><strong>{selectedAdmission.doctor_name || 'Not assigned'}</strong></div>
-          <div><small>Department / ward</small><strong>{selectedAdmission.ward_name || selectedAdmission.department || '—'}</strong></div>
+          <div><small>Department / ward</small><strong>{selectedAdmission.ward_name || selectedAdmission.department || 'â€”'}</strong></div>
           <div><small>Diagnosis</small><strong>{selectedAdmission.diagnosis || 'Not recorded'}</strong></div>
           <div><small>Stay</small><strong>{formatDuration(Math.floor((now - new Date(selectedAdmission.admitted_at).getTime()) / 1000))}</strong></div>
           <div><small>Next room charge</small><strong>{nextCharge || 'Rate not set'}</strong></div>
@@ -946,12 +1219,102 @@ export default function Inpatients({ me, listFilters }) {
           {renderTabContent()}
         </div>
 
+        {dischargeModalOpen && (
+          <div
+            className="modal-overlay"
+            onClick={() => !submitting && setDischargeModalOpen(false)}
+          >
+            <section
+              className="modal discharge-confirm-modal"
+              role="dialog"
+              aria-modal="true"
+              aria-labelledby="discharge-dialog-title"
+              onClick={(event) => event.stopPropagation()}
+            >
+              <div className="discharge-confirm-header">
+                <span><ClipboardCheck size={21} /></span>
+                <div>
+                  <h2 id="discharge-dialog-title">Discharge patient</h2>
+                  <p>Review the patient and admission details before confirming.</p>
+                </div>
+                <button
+                  type="button"
+                  className="modal-close"
+                  onClick={() => setDischargeModalOpen(false)}
+                  disabled={submitting}
+                  aria-label="Close discharge dialog"
+                >
+                  <X size={19} />
+                </button>
+              </div>
+              <form onSubmit={handleDischarge}>
+                <div className="discharge-confirm-body">
+                  <div className="discharge-patient-card">
+                    <div className="discharge-patient-avatar" aria-hidden="true">
+                      {selectedAdmission.patient_name?.charAt(0)?.toUpperCase() || 'P'}
+                    </div>
+                    <div className="discharge-patient-identity">
+                      <strong>{selectedAdmission.patient_name}</strong>
+                      <span>{selectedAdmission.patient_mrn || 'Medical record number not recorded'}</span>
+                    </div>
+                    <span className="badge badge-occupied">Inpatient</span>
+                    <dl className="discharge-patient-details">
+                      <div><dt>Ward / bed</dt><dd>{selectedAdmission.ward_name || selectedAdmission.department || '-'} / {selectedAdmission.bed_label || '-'}</dd></div>
+                      <div><dt>Attending clinician</dt><dd>{selectedAdmission.doctor_name || 'Not assigned'}</dd></div>
+                      <div><dt>Admitted</dt><dd>{formatDateTime(selectedAdmission.admitted_at)}</dd></div>
+                      <div><dt>Patient contact</dt><dd>{selectedAdmission.patient_phone || 'Not recorded'}</dd></div>
+                      <div className="discharge-detail-wide"><dt>Diagnosis</dt><dd>{selectedAdmission.diagnosis || 'No diagnosis recorded'}</dd></div>
+                    </dl>
+                  </div>
+
+                  <div className="form-group discharge-type-group">
+                    <label htmlFor="inpatient-discharge-type">
+                      Discharge outcome <span aria-hidden="true">*</span>
+                    </label>
+                    <select
+                      id="inpatient-discharge-type"
+                      required
+                      value={dischargeType}
+                      onChange={(event) => setDischargeType(event.target.value)}
+                    >
+                      <option value="" disabled>Select the discharge outcome</option>
+                      {DISCHARGE_TYPES.map((item) => (
+                        <option key={item.value} value={item.value}>{item.label}</option>
+                      ))}
+                    </select>
+                    <small>This outcome will be saved in the discharge schedule and patient record.</small>
+                  </div>
+                  {error && <div className="alert alert-error" role="alert">{error}</div>}
+                </div>
+                <div className="discharge-confirm-actions">
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() => setDischargeModalOpen(false)}
+                    disabled={submitting}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    className="btn btn-danger"
+                    disabled={submitting || !dischargeType}
+                  >
+                    <ClipboardCheck size={15} />
+                    {submitting ? 'Discharging...' : 'Confirm discharge'}
+                  </button>
+                </div>
+              </form>
+            </section>
+          </div>
+        )}
+
         {modalType && (
           <div className="modal-overlay" onClick={() => setModalType('')}>
             <div className="modal modal-lg" onClick={(e) => e.stopPropagation()}>
               <div className="panel-header">
                 <h3>{modalTitle()}</h3>
-                <button type="button" className="modal-close" onClick={() => setModalType('')} aria-label="Close form">×</button>
+                <button type="button" className="modal-close" onClick={() => setModalType('')} aria-label="Close form">Ã—</button>
               </div>
               <form className="panel-body" onSubmit={handleSubmit}>
                 {renderModalFields()}
@@ -977,6 +1340,16 @@ export default function Inpatients({ me, listFilters }) {
           <p>{admissions.length} currently admitted</p>
         </div>
         <div className="page-actions">
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              setShowDischargeSchedule(true)
+              setDischargeScheduleError('')
+            }}
+          >
+            <ClipboardCheck size={15} /> Discharge schedule
+          </button>
           <button type="button" className="btn btn-secondary btn-sm" onClick={() => refreshAdmissions()} disabled={refreshing}>
             <RefreshCw size={14} className={refreshing ? 'spin' : ''} /> Refresh
           </button>
@@ -1034,10 +1407,10 @@ export default function Inpatients({ me, listFilters }) {
                     <td><strong>{admission.patient_mrn}</strong></td>
                     <td>{admission.patient_name}</td>
                     <td>{formatDateTime(admission.admitted_at)}</td>
-                    <td>{admission.doctor_name || '—'}</td>
-                    <td>{admission.ward_name || admission.department || '—'}</td>
+                    <td>{admission.doctor_name || 'â€”'}</td>
+                    <td>{admission.ward_name || admission.department || 'â€”'}</td>
                     <td>{admission.ward_name} / {admission.bed_label}</td>
-                    <td>{admission.diagnosis || '—'}</td>
+                    <td>{admission.diagnosis || 'â€”'}</td>
                     <td>
                       <strong>{formatDuration(Math.floor((now - new Date(admission.admitted_at).getTime()) / 1000))}</strong>
                       <small className="inpatient-countdown">

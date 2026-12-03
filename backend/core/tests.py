@@ -1775,6 +1775,96 @@ class InpatientWorkflowTests(InpatientWorkflowTestMixin, APITestCase):
         self.assertEqual(item["bed_label"], "G-01")
         self.assertEqual(item["room_rate_cents"], 7500)
 
+    def test_discharge_action_allows_post_without_enabling_admission_creation(self):
+        admission = self.admit_patient()
+
+        response = self.client.post(
+            f"/api/v1/inpatient-admissions/{admission.pk}/discharge/",
+            {"discharge_type": InpatientAdmission.DischargeType.RECOVERED},
+            format="json",
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        admission.refresh_from_db()
+        self.bed.refresh_from_db()
+        self.assertIsNotNone(admission.discharged_at)
+        self.assertEqual(
+            admission.discharge_type, InpatientAdmission.DischargeType.RECOVERED
+        )
+        self.assertEqual(self.bed.status, "available")
+        self.assertIsNone(self.bed.patient_id)
+
+        create_response = self.client.post(
+            "/api/v1/inpatient-admissions/",
+            {},
+            format="json",
+        )
+        self.assertEqual(create_response.status_code, status.HTTP_405_METHOD_NOT_ALLOWED)
+
+    def test_discharge_requires_a_valid_outcome(self):
+        admission = self.admit_patient()
+
+        missing_outcome = self.client.post(
+            f"/api/v1/inpatient-admissions/{admission.pk}/discharge/",
+            {},
+            format="json",
+        )
+        self.assertEqual(missing_outcome.status_code, status.HTTP_400_BAD_REQUEST)
+        self.assertIn("discharge_type", missing_outcome.data)
+        admission.refresh_from_db()
+        self.assertIsNone(admission.discharged_at)
+
+        invalid_outcome = self.client.post(
+            f"/api/v1/inpatient-admissions/{admission.pk}/discharge/",
+            {"discharge_type": "unknown"},
+            format="json",
+        )
+        self.assertEqual(invalid_outcome.status_code, status.HTTP_400_BAD_REQUEST)
+
+    def test_discharge_schedule_filters_discharged_records(self):
+        admission = self.admit_patient()
+        self.client.post(
+            f"/api/v1/inpatient-admissions/{admission.pk}/discharge/",
+            {"discharge_type": InpatientAdmission.DischargeType.TRANSFERRED},
+            format="json",
+        )
+
+        response = self.client.get(
+            "/api/v1/inpatient-admissions/",
+            {
+                "status": "discharged",
+                "search": self.patient.medical_record_number,
+                "date_from": timezone.localdate().isoformat(),
+                "date_to": timezone.localdate().isoformat(),
+            },
+        )
+
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        self.assertEqual(len(response.data["results"]), 1)
+        item = response.data["results"][0]
+        self.assertEqual(item["discharge_type"], InpatientAdmission.DischargeType.TRANSFERRED)
+        self.assertEqual(item["patient_phone"], self.patient.phone)
+        self.assertEqual(item["patient_sex"], self.patient.sex)
+        self.assertEqual(item["patient_mrn"], self.patient.medical_record_number)
+
+    def test_bed_discharge_requires_and_records_outcome(self):
+        admission = self.admit_patient()
+        url = f"/api/v1/beds/{self.bed.pk}/assign/"
+
+        missing_outcome = self.client.post(url, {}, format="json")
+        self.assertEqual(missing_outcome.status_code, status.HTTP_400_BAD_REQUEST)
+        admission.refresh_from_db()
+        self.assertIsNone(admission.discharged_at)
+
+        response = self.client.post(
+            url,
+            {"patient": None, "discharge_type": InpatientAdmission.DischargeType.DEATH},
+            format="json",
+        )
+        self.assertEqual(response.status_code, status.HTTP_200_OK, response.data)
+        admission.refresh_from_db()
+        self.assertEqual(admission.discharge_type, InpatientAdmission.DischargeType.DEATH)
+
     def test_patient_cannot_be_admitted_twice_or_across_organizations(self):
         self.admit_patient()
         second_bed = Bed.objects.create(
@@ -2058,7 +2148,12 @@ class ExtendedInpatientWorkflowTests(InpatientWorkflowTestMixin, APITestCase):
         self.assertEqual(InpatientRoomCharge.objects.filter(admission=admission).count(), 1)
 
         second_due = admitted_at + timedelta(days=2)
-        discharge_admission(admission, self.nurse, discharged_at=second_due)
+        discharge_admission(
+            admission,
+            self.nurse,
+            InpatientAdmission.DischargeType.RECOVERED,
+            discharged_at=second_due,
+        )
         self.assertEqual(InpatientRoomCharge.objects.filter(admission=admission).count(), 2)
         self.assertEqual(Bill.objects.filter(patient=self.patient).count(), 2)
         self.assertEqual(
